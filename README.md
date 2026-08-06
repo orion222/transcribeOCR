@@ -52,7 +52,7 @@ images/PDF
    above/below the system so ledger lines survive the crop.
 
 4. **interpret** — The vision step (see [Providers](#providers) for how the
-   model is chosen; default `anthropic/claude-opus-4.5` via OpenRouter). One
+   model is chosen; default `google/gemini-3.1-pro-preview` via OpenRouter). One
    score-metadata call per score (key, time signature, title), then a
    **two-tier read** of the music, because output tokens dominate this
    pipeline's cost and most measures are easy:
@@ -136,7 +136,7 @@ any vision model worth pointing at this pipeline.
 
 | Provider | Key | Default model |
 | --- | --- | --- |
-| `openrouter` (default) | `OPENROUTER_API_KEY` | `anthropic/claude-opus-4.5` |
+| `openrouter` (default) | `OPENROUTER_API_KEY` | `google/gemini-3.1-pro-preview` |
 | `anthropic` | `ANTHROPIC_API_KEY` | `claude-opus-4-8` |
 
 Both `run` and `serve` take `--provider`, `--model`, `--fast-model`, and
@@ -146,7 +146,7 @@ over them. Point it at any OpenRouter model that supports vision, tool
 calling, and structured outputs:
 
 ```bash
-score-transcribe run page.png --model google/gemini-3-pro-preview
+score-transcribe run page.png --model anthropic/claude-opus-4.5
 score-transcribe run page.png --provider anthropic          # Anthropic API directly
 
 # Cheap first pass, strong model only for the measures that need it:
@@ -154,6 +154,11 @@ score-transcribe run page.png \
   --fast-model anthropic/claude-sonnet-4.5 \
   --model anthropic/claude-opus-4.5
 ```
+
+Model ids must match OpenRouter's catalogue exactly; a near-miss is a 404 at the
+first call, not a warning. Check one with
+`curl -s https://openrouter.ai/api/v1/models | grep <id>` before committing it
+to a config.
 
 Requests are sent with `provider.require_parameters`, so OpenRouter only routes
 to endpoints that actually honour the JSON schema and tool definitions — a model
