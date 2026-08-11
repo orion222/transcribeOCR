@@ -15,9 +15,10 @@ import httpx
 from scoreocr.openrouter.translate import (
     OpenRouterError, from_chat_response, to_chat_request,
 )
-
-DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "google/gemini-3.1-pro-preview"
+# Owned by scoreocr.catalog so the curated list and the default live together
+# and callers can read the default without importing an inference client. The
+# dependency runs one way: openrouter -> catalog, never back.
+from scoreocr.catalog import DEFAULT_BASE_URL, DEFAULT_MODEL
 # Vision + reasoning over a full page can legitimately run for minutes.
 DEFAULT_TIMEOUT = httpx.Timeout(600.0, connect=15.0)
 DEFAULT_MAX_RETRIES = 3
