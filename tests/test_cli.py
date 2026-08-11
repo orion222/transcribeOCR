@@ -178,6 +178,43 @@ def test_unknown_provider_is_rejected(clean_env, monkeypatch):
         cli.build_interpreter()
 
 
+def test_resolve_provider_defaults_to_openrouter(clean_env, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    assert cli.resolve_provider() == "openrouter"
+
+
+def test_resolve_provider_needs_no_keys_at_all(clean_env):
+    """/api/models answers on a page load, so it cannot require credentials."""
+    assert cli.resolve_provider() == "openrouter"
+
+
+def test_resolve_provider_reads_the_env(clean_env, monkeypatch):
+    monkeypatch.setenv("SCOREOCR_PROVIDER", "anthropic")
+    assert cli.resolve_provider() == "anthropic"
+
+
+def test_resolve_provider_flag_beats_env(clean_env, monkeypatch):
+    monkeypatch.setenv("SCOREOCR_PROVIDER", "anthropic")
+    assert cli.resolve_provider("openrouter") == "openrouter"
+
+
+def test_resolve_provider_reports_the_missing_key_fallback(clean_env, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    assert cli.resolve_provider() == "anthropic"
+
+
+def test_resolve_provider_ignores_the_fallback_when_openrouter_was_explicit(
+        clean_env, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    assert cli.resolve_provider("openrouter") == "openrouter"
+
+
+def test_resolve_provider_rejects_an_unknown_provider(clean_env, monkeypatch):
+    monkeypatch.setenv("SCOREOCR_PROVIDER", "hotdog")
+    with pytest.raises(RuntimeError, match="unknown provider 'hotdog'"):
+        cli.resolve_provider()
+
+
 def test_serve_reload_passes_an_import_string_and_exports_config(tmp_path, monkeypatch):
     """Reload spawns a child that re-imports the app, so it cannot take an
     instance, and the CLI's arguments have to reach it as environment."""
