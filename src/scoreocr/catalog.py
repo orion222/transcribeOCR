@@ -11,6 +11,8 @@ shown as a current one is worse than no number at all.
 """
 
 import os
+import threading
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -21,6 +23,14 @@ DEFAULT_MODEL = "google/gemini-3.1-pro-preview"
 # This sits on a page load, not an inference call, so it gets a short timeout of
 # its own rather than OpenRouterClient's 600s.
 PRICES_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+
+# Prices move on the order of weeks, so a success holds for ten minutes. A
+# failure holds for only thirty seconds, and the split is the point: one TTL
+# cannot both stop a sustained outage from becoming one upstream request per
+# page view -- each stalling a visitor for the full read timeout -- and let a
+# one-second blip clear before ten minutes are up.
+SUCCESS_TTL = 600.0
+FAILURE_TTL = 30.0
 
 TIERS = ("Frontier", "Mid", "Budget")
 
@@ -124,3 +134,44 @@ def _price_of(pricing) -> Price | None:
         )
     except (KeyError, TypeError, ValueError):
         return None
+
+
+_lock = threading.Lock()
+_cached: tuple[float, dict[str, Price], str | None] | None = None
+
+
+def cached_prices(time_fn=time.monotonic,
+                  http_client: httpx.Client | None = None
+                  ) -> tuple[dict[str, Price], str | None]:
+    """(prices, error) for the curated models, memoized.
+
+    `error` is None on success, and a message suitable for showing the user
+    otherwise -- callers get a usable answer either way and never an exception,
+    because a missing price must not stop someone converting a page.
+
+    `time_fn` is injected so TTL tests advance a clock instead of sleeping.
+    """
+    global _cached
+
+    now = time_fn()
+    with _lock:
+        if _cached is not None:
+            expires, prices, error = _cached
+            if now < expires:
+                return prices, error
+
+    try:
+        prices, error = fetch_prices(http_client=http_client), None
+    except (httpx.HTTPError, ValueError, OSError) as exc:
+        prices, error = {}, f"could not reach OpenRouter's model catalogue: {exc}"
+
+    with _lock:
+        _cached = (now + (FAILURE_TTL if error else SUCCESS_TTL), prices, error)
+    return prices, error
+
+
+def reset_price_cache() -> None:
+    """Drop the memoized prices. For tests."""
+    global _cached
+    with _lock:
+        _cached = None

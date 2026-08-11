@@ -90,3 +90,112 @@ def test_openrouter_still_re_exports_the_moved_constants():
 
     assert DEFAULT_MODEL == catalog.DEFAULT_MODEL
     assert DEFAULT_BASE_URL == catalog.DEFAULT_BASE_URL
+
+
+@pytest.fixture(autouse=True)
+def _clear_cache():
+    """The cache is module state; without this a test inherits its neighbour's."""
+    catalog.reset_price_cache()
+    yield
+    catalog.reset_price_cache()
+
+
+class _Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+def _counting_client(responses):
+    """A client that returns `responses` in order and counts its calls."""
+    calls = {"n": 0}
+
+    def handler(request):
+        response = responses[min(calls["n"], len(responses) - 1)]
+        calls["n"] += 1
+        return response()
+
+    return _client(handler), calls
+
+
+def _ok():
+    return httpx.Response(200, json={
+        "data": [_entry("google/gemini-3.1-pro-preview")]})
+
+
+def _boom():
+    return httpx.Response(503, text="unavailable")
+
+
+def test_a_success_is_not_refetched_inside_the_success_ttl():
+    clock = _Clock()
+    http, calls = _counting_client([_ok])
+    with http:
+        first, error = catalog.cached_prices(time_fn=clock, http_client=http)
+        assert error is None
+        clock.advance(catalog.SUCCESS_TTL - 1)
+        second, _ = catalog.cached_prices(time_fn=clock, http_client=http)
+
+    assert calls["n"] == 1
+    assert first == second
+
+
+def test_a_success_is_refetched_once_past_the_success_ttl():
+    clock = _Clock()
+    http, calls = _counting_client([_ok])
+    with http:
+        catalog.cached_prices(time_fn=clock, http_client=http)
+        clock.advance(catalog.SUCCESS_TTL + 1)
+        catalog.cached_prices(time_fn=clock, http_client=http)
+
+    assert calls["n"] == 2
+
+
+def test_a_failure_becomes_an_error_string_not_an_exception():
+    http, _ = _counting_client([_boom])
+    with http:
+        prices, error = catalog.cached_prices(time_fn=_Clock(), http_client=http)
+
+    assert prices == {}
+    assert error and "catalogue" in error
+
+
+def test_a_failure_is_not_refetched_inside_the_failure_ttl():
+    """A sustained outage must not become one upstream request per page view,
+    each stalling a visitor for the full read timeout."""
+    clock = _Clock()
+    http, calls = _counting_client([_boom])
+    with http:
+        catalog.cached_prices(time_fn=clock, http_client=http)
+        clock.advance(catalog.FAILURE_TTL - 1)
+        _, error = catalog.cached_prices(time_fn=clock, http_client=http)
+
+    assert calls["n"] == 1
+    assert error is not None
+
+
+def test_a_failure_retries_past_the_failure_ttl_and_a_success_replaces_it():
+    """A one-second blip must clear on the next page load, not ten minutes on."""
+    clock = _Clock()
+    http, calls = _counting_client([_boom, _ok])
+    with http:
+        _, error = catalog.cached_prices(time_fn=clock, http_client=http)
+        assert error is not None
+
+        clock.advance(catalog.FAILURE_TTL + 1)
+        assert clock.now < 1000.0 + catalog.SUCCESS_TTL, "still inside SUCCESS_TTL"
+        prices, error = catalog.cached_prices(time_fn=clock, http_client=http)
+
+    assert calls["n"] == 2
+    assert error is None
+    assert "google/gemini-3.1-pro-preview" in prices
+
+
+def test_the_failure_ttl_is_much_shorter_than_the_success_ttl():
+    assert catalog.SUCCESS_TTL == 600.0
+    assert catalog.FAILURE_TTL == 30.0
