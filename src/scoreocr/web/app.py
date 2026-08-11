@@ -18,6 +18,7 @@ from scoreocr.web.runner import run_batch
 class CreateBatchBody(BaseModel):
     self_check: bool = False
     meta: dict = {}
+    model: str | None = None
 
 
 def _default_build_interpreter():
@@ -50,8 +51,20 @@ def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter) ->
 
     @app.post("/api/batches")
     def create_batch(body: CreateBatchBody):
+        from scoreocr.catalog import CURATED_IDS
+
+        if body.model is not None and body.model not in CURATED_IDS:
+            # Model ids must match OpenRouter's catalogue exactly; a near-miss
+            # is a 404 at the first inference call, well after the user has
+            # uploaded pages and started waiting.
+            raise HTTPException(
+                status_code=400,
+                detail=(f"unknown model {body.model!r}; expected one of "
+                        + ", ".join(sorted(CURATED_IDS))),
+            )
         meta = {k: v for k, v in body.meta.items() if v not in (None, "")}
-        m = store.create(self_check=body.self_check, meta_overrides=meta)
+        m = store.create(self_check=body.self_check, meta_overrides=meta,
+                         model=body.model)
         return {"batch_id": m.batch_id}
 
     @app.post("/api/batches/{bid}/photos")

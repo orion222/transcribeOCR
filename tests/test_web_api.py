@@ -1,8 +1,10 @@
 import io
+import json as _json_mod
 import time
 
 from fastapi.testclient import TestClient
 
+from scoreocr.catalog import DEFAULT_MODEL
 from scoreocr.web.app import app_from_env, create_app
 from tests.test_cli import StubInterpreter
 
@@ -155,3 +157,34 @@ def test_app_from_env_reads_jobs_root(tmp_path, monkeypatch):
     bid = client.post("/api/batches",
                       json={"self_check": False, "meta": {}}).json()["batch_id"]
     assert (tmp_path / "elsewhere" / bid).is_dir()
+
+
+def test_create_batch_persists_the_chosen_model(tmp_path):
+    client = _client(tmp_path)
+    bid = client.post("/api/batches",
+                      json={"model": "openai/gpt-5.1"}).json()["batch_id"]
+
+    assert client.get(f"/api/batches/{bid}").json()["model"] == "openai/gpt-5.1"
+    on_disk = _json_mod.loads(
+        (tmp_path / "jobs" / bid / "batch.json").read_text())
+    assert on_disk["model"] == "openai/gpt-5.1"
+
+
+def test_create_batch_without_a_model_leaves_it_unset(tmp_path):
+    """An absent model must fall through to the server's own default chain,
+    not be pinned to whatever the registry default happens to be today."""
+    client = _client(tmp_path)
+    bid = client.post("/api/batches", json={}).json()["batch_id"]
+
+    assert client.get(f"/api/batches/{bid}").json()["model"] is None
+
+
+def test_create_batch_rejects_a_model_outside_the_curated_list(tmp_path):
+    """A bad id is a 404 at the first inference call. Catch it before upload."""
+    client = _client(tmp_path)
+    resp = client.post("/api/batches", json={"model": "google/gemini-3-pro"})
+
+    assert resp.status_code == 400
+    assert "google/gemini-3-pro" in resp.json()["detail"]
+    assert DEFAULT_MODEL in resp.json()["detail"], "the error should name valid ids"
+    assert not list((tmp_path / "jobs").glob("batch-*")), "nothing was created"

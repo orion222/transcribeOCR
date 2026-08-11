@@ -28,6 +28,9 @@ class BatchManifest(BaseModel):
     status: str = "created"
     self_check: bool = False
     meta_overrides: dict = Field(default_factory=dict)
+    # Named `model`, not `model_id`: pydantic v2 reserves the `model_` prefix.
+    # None means "use the server's own --model / env / default chain".
+    model: str | None = None
     photos: list[PhotoRef] = Field(default_factory=list)
 
 
@@ -53,12 +56,13 @@ class BatchStore:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
-    def create(self, *, self_check: bool = False, meta_overrides: dict | None = None) -> BatchManifest:
+    def create(self, *, self_check: bool = False, meta_overrides: dict | None = None,
+               model: str | None = None) -> BatchManifest:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         batch_id = f"batch-{stamp}-{secrets.token_hex(2)}"
         self._dir(batch_id).mkdir(parents=True)
         m = BatchManifest(batch_id=batch_id, self_check=self_check,
-                          meta_overrides=meta_overrides or {})
+                          meta_overrides=meta_overrides or {}, model=model)
         self.save(m)
         return m
 
