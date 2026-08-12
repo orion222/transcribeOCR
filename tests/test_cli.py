@@ -7,8 +7,15 @@ from PIL import Image
 
 import scoreocr.cli as cli
 from scoreocr.claude.interpreter import Interpreter
-from scoreocr.models import Event, MeasureIR, Pitch, ScoreMeta
+from scoreocr.models import Event, MeasureIR, Pitch, ScoreMeta, SystemIR
 from scoreocr.openrouter import OpenRouterClient
+
+
+def stub_ir(number: int, confidence: float = 0.9) -> MeasureIR:
+    return MeasureIR(number=number, confidence=confidence, voices={
+        "treble": [Event(kind="note", duration=96, note_type="whole",
+                         pitches=[Pitch(step="C", octave=5)])],
+        "bass": [Event(kind="rest", duration=96, note_type="whole")]})
 
 
 class StubInterpreter(Interpreter):
@@ -19,11 +26,11 @@ class StubInterpreter(Interpreter):
         return ScoreMeta(), {"input_tokens": 0, "output_tokens": 0}
 
     def interpret_measure(self, ctx):
-        ir = MeasureIR(number=ctx.number, confidence=0.9, voices={
-            "treble": [Event(kind="note", duration=96, note_type="whole",
-                             pitches=[Pitch(step="C", octave=5)])],
-            "bass": [Event(kind="rest", duration=96, note_type="whole")]})
-        return ir, {"input_tokens": 0, "output_tokens": 0}
+        return stub_ir(ctx.number), {"input_tokens": 0, "output_tokens": 0}
+
+    def interpret_system(self, ctx):
+        system = SystemIR(measures=[stub_ir(n) for n in ctx.measure_numbers])
+        return system, {"input_tokens": 0, "output_tokens": 0}
 
 
 def test_end_to_end(tmp_path, synthetic_page, monkeypatch, capsys):
@@ -90,7 +97,8 @@ def clean_env(monkeypatch):
     import dotenv
 
     for name in ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY",
-                 "SCOREOCR_PROVIDER", "SCOREOCR_MODEL"):
+                 "SCOREOCR_PROVIDER", "SCOREOCR_MODEL",
+                 "SCOREOCR_FAST_MODEL", "SCOREOCR_EFFORT"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **kw: False)
 
@@ -210,13 +218,65 @@ def test_serve_without_reload_passes_the_app_instance(tmp_path, monkeypatch):
 def test_provider_flags_are_parsed_and_forwarded(tmp_path, synthetic_page, monkeypatch):
     seen = {}
 
-    def capture(provider, model):
-        seen.update(provider=provider, model=model)
+    def capture(provider, model, fast_model, effort):
+        seen.update(provider=provider, model=model,
+                    fast_model=fast_model, effort=effort)
         return StubInterpreter()
 
     monkeypatch.setattr(cli, "build_interpreter", capture)
     cli.main([
         "run", str(synthetic_page), "--jobs-root", str(tmp_path / "jobs"),
         "--provider", "anthropic", "--model", "claude-sonnet-4-6",
+        "--fast-model", "claude-haiku-4-5", "--effort", "low",
     ])
-    assert seen == {"provider": "anthropic", "model": "claude-sonnet-4-6"}
+    assert seen == {"provider": "anthropic", "model": "claude-sonnet-4-6",
+                   "fast_model": "claude-haiku-4-5", "effort": "low"}
+
+
+# --------------------------------------------------------------------------- #
+# Two-tier interpreter construction
+# --------------------------------------------------------------------------- #
+
+def test_returns_first_pass_tier_with_escalation_behind_it(clean_env, monkeypatch):
+    from scoreocr.claude.interpreter import DEFAULT_EFFORT, ESCALATION_EFFORT
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    interpreter = cli.build_interpreter()
+    assert interpreter.effort == DEFAULT_EFFORT
+    assert interpreter.escalation is not None
+    assert interpreter.escalation.effort == ESCALATION_EFFORT
+    # One client serves both tiers; the model travels per request.
+    assert interpreter.escalation.client is interpreter.client
+
+
+def test_fast_model_applies_only_to_the_first_pass(clean_env, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    interpreter = cli.build_interpreter(
+        model="anthropic/claude-opus-4.5", fast_model="anthropic/claude-haiku-4.5")
+    assert interpreter.model == "anthropic/claude-haiku-4.5"
+    assert interpreter.escalation.model == "anthropic/claude-opus-4.5"
+
+
+def test_without_a_fast_model_both_tiers_share_the_model(clean_env, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    interpreter = cli.build_interpreter(model="google/gemini-3-pro")
+    assert interpreter.model == interpreter.escalation.model == "google/gemini-3-pro"
+
+
+def test_effort_env_and_flag(clean_env, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setenv("SCOREOCR_EFFORT", "low")
+    assert cli.build_interpreter().effort == "low"
+    assert cli.build_interpreter(effort="max").effort == "max"
+
+
+def test_unknown_effort_is_rejected(clean_env, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    with pytest.raises(RuntimeError, match="unknown effort 'turbo'"):
+        cli.build_interpreter(effort="turbo")
+
+
+def test_anthropic_rejects_an_openrouter_namespaced_fast_model(clean_env, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    with pytest.raises(RuntimeError, match="fast model .* looks like an OpenRouter id"):
+        cli.build_interpreter("anthropic", fast_model="anthropic/claude-haiku-4.5")

@@ -46,15 +46,18 @@ export const STAGES = [
     id: "interpret",
     label: "Interpret",
     scope: "page",
-    plain: "An AI reads each measure and figures out the notes, rhythm, and other musical details.",
+    plain: "An AI reads a whole line of music at a time and figures out the notes, rhythm, and other musical details. Anything it isn't sure about gets a second look from a stronger model.",
     technical:
-      "The vision step, using Claude. One score-metadata call per page " +
-      "(key, time signature, title), then one call per measure; each " +
-      "measure call may zoom or use a grid overlay to look closer before " +
-      "returning structured notes, chords, rests, rhythm, beams, ties, " +
-      "tuplets, and dynamics. A measure whose durations don't sum to the " +
-      "time signature is automatically re-interpreted once with that " +
-      "discrepancy as feedback.",
+      "The vision step, using Claude, in two tiers. One score-metadata call " +
+      "(key, time signature, title), then one call per system returning every " +
+      "measure in it — cheaper than one call per measure, and it lets the model " +
+      "read accidentals, ties, and beams that cross barlines. Only measures " +
+      "that fail validation — durations that don't sum to the time signature, " +
+      "low reported confidence, or a skipped measure — are re-read " +
+      "individually on the stronger tier, with the rejected attempt as " +
+      "feedback. Either tier may zoom or use a grid overlay to look closer " +
+      "before returning structured notes, chords, rests, rhythm, beams, ties, " +
+      "tuplets, and dynamics.",
   },
   {
     id: "assemble",

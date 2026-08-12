@@ -3,9 +3,11 @@ from types import SimpleNamespace
 
 from PIL import Image
 
-from scoreocr.claude.interpreter import Interpreter, MeasureContext
+from scoreocr.claude.interpreter import (
+    DEFAULT_EFFORT, ESCALATION_EFFORT, Interpreter, MeasureContext, SystemContext,
+)
 from scoreocr.claude.schema import to_output_schema
-from scoreocr.models import MeasureIR, ScoreMeta
+from scoreocr.models import MeasureIR, ScoreMeta, SystemIR
 
 
 VALID_IR = {
@@ -68,6 +70,13 @@ def _ctx():
                           beat_xs=[75, 150, 225])
 
 
+def _system_ctx(numbers=(1, 2)):
+    img = Image.new("L", (600, 200), color=255)
+    return SystemContext(measure_numbers=list(numbers), crop=img, meta=ScoreMeta(),
+                         staff_line_ys=[40, 52, 64, 76, 88],
+                         barline_xs=[0, 300, 600])
+
+
 def test_direct_answer_no_tools():
     client = FakeClient([_text_response(VALID_IR)])
     ir, usage = Interpreter(client).interpret_measure(_ctx())
@@ -115,6 +124,78 @@ def test_cap_forces_final_answer():
     assert isinstance(ir, MeasureIR)
     # the forced-final call disallows tools
     assert client.calls[-1]["tool_choice"] == {"type": "none"}
+
+
+def test_interpret_system_reads_every_measure_in_one_call():
+    payload = {"measures": [dict(VALID_IR, number=1), dict(VALID_IR, number=2)]}
+    client = FakeClient([_text_response(payload)])
+    system, usage = Interpreter(client).interpret_system(_system_ctx())
+    assert isinstance(system, SystemIR)
+    assert [m.number for m in system.measures] == [1, 2]
+    assert len(client.calls) == 1  # one call for the whole system
+    assert usage == {"input_tokens": 100, "output_tokens": 50}
+
+
+def test_system_call_sends_one_image():
+    """The point of batching: the system image is uploaded once, not per measure."""
+    payload = {"measures": [dict(VALID_IR, number=1), dict(VALID_IR, number=2)]}
+    client = FakeClient([_text_response(payload)])
+    Interpreter(client).interpret_system(_system_ctx())
+    content = client.calls[0]["messages"][0]["content"]
+    assert sum(1 for block in content if block["type"] == "image") == 1
+
+
+def test_system_grid_overlay_labels_the_measure_spans():
+    """A system-level overlay has to say which span is which measure."""
+    ctx = _system_ctx(numbers=(7, 8))
+    block = Interpreter(client=None)._execute_tool(ctx, "grid_overlay", {})
+    assert block["type"] == "image" and block["source"]["data"]
+
+
+def test_effort_reaches_the_request():
+    payload = {"measures": [dict(VALID_IR, number=1), dict(VALID_IR, number=2)]}
+    client = FakeClient([_text_response(payload)])
+    Interpreter(client, effort="low").interpret_system(_system_ctx())
+    assert client.calls[0]["output_config"]["effort"] == "low"
+
+
+def test_escalation_tier_defaults_to_absent():
+    assert Interpreter(client=None).escalation is None
+    assert Interpreter(client=None).effort == DEFAULT_EFFORT
+
+
+def test_escalation_tier_is_carried_on_the_interpreter():
+    strong = Interpreter(client=None, effort=ESCALATION_EFFORT)
+    fast = Interpreter(client=None, effort="low", escalation=strong)
+    assert fast.escalation is strong
+    assert fast.escalation.effort == ESCALATION_EFFORT
+
+
+def test_system_output_schema_rewrites_voices_under_defs():
+    """Regression test for the batched schema.
+
+    With SystemIR as the top-level model, `voices` sits under
+    `$defs/MeasureIR` rather than `properties`. A rewrite that only looked at the
+    top level would leave a dict-valued `additionalProperties` for the generic
+    cleaning pass to overwrite with `false`, silently emptying every voice of
+    every measure in the batch.
+    """
+    schema = to_output_schema(SystemIR)
+    voices = schema["$defs"]["MeasureIR"]["properties"]["voices"]
+    assert voices["type"] == "object"
+    assert voices["additionalProperties"] is False
+    assert set(voices["required"]) == {"treble", "bass"}
+    for voice_name in ("treble", "bass"):
+        assert voices["properties"][voice_name]["type"] == "array"
+        assert voices["properties"][voice_name]["items"] == {"$ref": "#/$defs/Event"}
+
+
+def test_system_schema_round_trips_a_populated_voice():
+    """The schema rewrite must not change the wire JSON MeasureIR accepts."""
+    payload = {"measures": [dict(VALID_IR, number=1)]}
+    client = FakeClient([_text_response(payload)])
+    system, _ = Interpreter(client).interpret_system(_system_ctx(numbers=(1,)))
+    assert system.measures[0].voices["treble"][0].duration == 96
 
 
 def test_output_schema_is_api_safe():

@@ -43,6 +43,10 @@ def _render_system_png(ws: Workspace, meta: ScoreMeta, numbers: list[int]) -> Im
 
 def run_selfcheck(ws: Workspace, interpreter: Interpreter, *, max_rounds: int = 2) -> list[Discrepancy]:
     meta = ScoreMeta.model_validate_json(ws.score_meta_path.read_text())
+    # Comparing a rendering against the source is the pipeline's last line of
+    # defence, and it runs once per system rather than once per measure — cheap
+    # enough to always spend the strong tier on.
+    interpreter = interpreter.escalation or interpreter
     remaining: list[Discrepancy] = []
     for _ in range(max_rounds):
         state = ws.load_state()

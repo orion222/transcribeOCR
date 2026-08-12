@@ -9,6 +9,7 @@ from scoreocr.workspace import Workspace
 
 PROVIDERS = ("openrouter", "anthropic")
 DEFAULT_PROVIDER = "openrouter"
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
 def _default_anthropic_model() -> str:
@@ -17,10 +18,36 @@ def _default_anthropic_model() -> str:
     return MODEL
 
 
-def _build_anthropic(model: str | None):
-    import anthropic
+def _tiers(client, model: str, fast_model: str | None, effort: str | None):
+    """Pair a first-pass interpreter with the escalation tier behind it.
 
-    from scoreocr.claude.interpreter import Interpreter
+    The interpret stage reads whole systems on the returned instance and hands
+    only the measures that fail validation to `escalation`. Both tiers share one
+    client — the model travels per request — so the pairing costs nothing but a
+    second object. With no `--fast-model` the two differ only in effort, which is
+    still the dial that matters most: output tokens dominate the bill.
+    """
+    from scoreocr.claude.interpreter import DEFAULT_EFFORT, ESCALATION_EFFORT, Interpreter
+
+    strong = Interpreter(client, model=model, effort=ESCALATION_EFFORT)
+    return Interpreter(client, model=fast_model or model,
+                       effort=effort or DEFAULT_EFFORT, escalation=strong)
+
+
+def _reject_openrouter_id(model: str, flag: str) -> None:
+    # "vendor/model" is OpenRouter's namespace; the Anthropic API would just
+    # 404 on it. Fail here naming both, rather than silently rewriting a
+    # model the user asked for by name.
+    raise RuntimeError(
+        f"{flag} {model!r} looks like an OpenRouter id, but the anthropic "
+        f"provider was selected. Use a bare Anthropic model id (e.g. "
+        f"{_default_anthropic_model()}), or switch to --provider openrouter."
+    )
+
+
+def _build_anthropic(model: str | None, fast_model: str | None = None,
+                     effort: str | None = None):
+    import anthropic
 
     if not os.environ.get("ANTHROPIC_API_KEY"):
         raise RuntimeError(
@@ -28,31 +55,32 @@ def _build_anthropic(model: str | None):
             "your key, or export ANTHROPIC_API_KEY in your shell."
         )
     if model and "/" in model:
-        # "vendor/model" is OpenRouter's namespace; the Anthropic API would just
-        # 404 on it. Fail here naming both, rather than silently rewriting a
-        # model the user asked for by name.
-        raise RuntimeError(
-            f"model {model!r} looks like an OpenRouter id, but the anthropic "
-            f"provider was selected. Use a bare Anthropic model id (e.g. "
-            f"{_default_anthropic_model()}), or switch to --provider openrouter."
-        )
-    return Interpreter(anthropic.Anthropic(), model=model or _default_anthropic_model())
+        _reject_openrouter_id(model, "model")
+    if fast_model and "/" in fast_model:
+        _reject_openrouter_id(fast_model, "fast model")
+    return _tiers(anthropic.Anthropic(), model or _default_anthropic_model(),
+                  fast_model, effort)
 
 
-def _build_openrouter(model: str | None):
-    from scoreocr.claude.interpreter import Interpreter
+def _build_openrouter(model: str | None, fast_model: str | None = None,
+                      effort: str | None = None):
     from scoreocr.openrouter import DEFAULT_MODEL, OpenRouterClient
 
     model = model or DEFAULT_MODEL
-    return Interpreter(OpenRouterClient(model=model), model=model)
+    return _tiers(OpenRouterClient(model=model), model, fast_model, effort)
 
 
-def build_interpreter(provider: str | None = None, model: str | None = None):
+def build_interpreter(provider: str | None = None, model: str | None = None,
+                      fast_model: str | None = None, effort: str | None = None):
     """Construct an Interpreter for the selected provider.
 
     OpenRouter is the default because it fronts every model worth pointing at
-    this pipeline. `--provider` / `--model` win over `SCOREOCR_PROVIDER` /
-    `SCOREOCR_MODEL`, which win over these defaults.
+    this pipeline. `--provider` / `--model` / `--fast-model` / `--effort` win
+    over `SCOREOCR_PROVIDER` / `SCOREOCR_MODEL` / `SCOREOCR_FAST_MODEL` /
+    `SCOREOCR_EFFORT`, which win over these defaults.
+
+    The returned Interpreter is the first-pass tier; the escalation tier hangs
+    off it as `.escalation` (see `_tiers`).
     """
     from dotenv import load_dotenv
 
@@ -64,9 +92,15 @@ def build_interpreter(provider: str | None = None, model: str | None = None):
     requested = provider or os.environ.get("SCOREOCR_PROVIDER")
     resolved = (requested or DEFAULT_PROVIDER).lower()
     model = model or os.environ.get("SCOREOCR_MODEL") or None
+    fast_model = fast_model or os.environ.get("SCOREOCR_FAST_MODEL") or None
+    effort = effort or os.environ.get("SCOREOCR_EFFORT") or None
     if resolved not in PROVIDERS:
         raise RuntimeError(
             f"unknown provider {resolved!r}; expected one of {', '.join(PROVIDERS)}."
+        )
+    if effort is not None and effort not in EFFORTS:
+        raise RuntimeError(
+            f"unknown effort {effort!r}; expected one of {', '.join(EFFORTS)}."
         )
 
     if resolved == "openrouter" and not os.environ.get("OPENROUTER_API_KEY"):
@@ -76,13 +110,14 @@ def build_interpreter(provider: str | None = None, model: str | None = None):
             # An OpenRouter-namespaced model id ("vendor/model") is meaningless
             # to the Anthropic API, so drop it rather than pass it through.
             carried = model if model and "/" not in model else None
+            carried_fast = fast_model if fast_model and "/" not in fast_model else None
             print(
                 "warning: OPENROUTER_API_KEY is not set; falling back to the "
                 f"anthropic provider (model {carried or _default_anthropic_model()}). "
                 "Set OPENROUTER_API_KEY, or pass --provider anthropic to silence this.",
                 file=sys.stderr,
             )
-            return _build_anthropic(carried)
+            return _build_anthropic(carried, carried_fast, effort)
         raise RuntimeError(
             "OPENROUTER_API_KEY is not set. Copy .env.example to .env and add "
             "your key, export OPENROUTER_API_KEY in your shell, or pass "
@@ -90,19 +125,32 @@ def build_interpreter(provider: str | None = None, model: str | None = None):
         )
 
     if resolved == "openrouter":
-        return _build_openrouter(model)
-    return _build_anthropic(model)
+        return _build_openrouter(model, fast_model, effort)
+    return _build_anthropic(model, fast_model, effort)
 
 
 def _add_provider_args(parser: argparse.ArgumentParser) -> None:
+    from scoreocr.claude.interpreter import DEFAULT_EFFORT
+
     parser.add_argument(
         "--provider", choices=PROVIDERS, default=None,
         help=f"inference provider (default: {DEFAULT_PROVIDER}, or $SCOREOCR_PROVIDER)",
     )
     parser.add_argument(
         "--model", default=None,
-        help="model id for the chosen provider (default: $SCOREOCR_MODEL, "
-             "else the provider default)",
+        help="model id used to re-read measures the first pass could not read "
+             "cleanly (default: $SCOREOCR_MODEL, else the provider default)",
+    )
+    parser.add_argument(
+        "--fast-model", default=None,
+        help="cheaper model id for the first pass over each system; measures that "
+             "fail validation are re-read on --model (default: $SCOREOCR_FAST_MODEL, "
+             "else --model)",
+    )
+    parser.add_argument(
+        "--effort", choices=EFFORTS, default=None,
+        help=f"reasoning effort for the first pass (default: {DEFAULT_EFFORT}, or "
+             f"$SCOREOCR_EFFORT); re-reads always run at high effort",
     )
 
 
@@ -110,7 +158,8 @@ def _run(args) -> int:
     ws = Workspace.create(args.jobs_root)
     print(f"job: {ws.root}")
     try:
-        interpreter = build_interpreter(args.provider, args.model)
+        interpreter = build_interpreter(
+            args.provider, args.model, args.fast_model, args.effort)
     except Exception as exc:
         state = ws.load_state()
         state.status = "failed:startup"
@@ -150,6 +199,10 @@ def _serve(args) -> int:
             os.environ["SCOREOCR_PROVIDER"] = args.provider
         if args.model:
             os.environ["SCOREOCR_MODEL"] = args.model
+        if args.fast_model:
+            os.environ["SCOREOCR_FAST_MODEL"] = args.fast_model
+        if args.effort:
+            os.environ["SCOREOCR_EFFORT"] = args.effort
         uvicorn.run(
             "scoreocr.web.app:app_from_env", factory=True,
             host=args.host, port=args.port, reload=True,
@@ -163,7 +216,8 @@ def _serve(args) -> int:
 
     app = create_app(
         args.jobs_root,
-        build_interpreter=partial(build_interpreter, args.provider, args.model),
+        build_interpreter=partial(build_interpreter, args.provider, args.model,
+                                  args.fast_model, args.effort),
     )
     uvicorn.run(app, host=args.host, port=args.port)
     return 0

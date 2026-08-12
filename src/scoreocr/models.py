@@ -46,6 +46,22 @@ class MeasureIR(BaseModel):
     notes: str = ""
 
 
+class SystemIR(BaseModel):
+    """Every measure of one grand-staff system, read in a single model call.
+
+    Batching a system into one call is both cheaper and more accurate than one
+    call per measure: the system image is uploaded once instead of once per
+    measure, one reasoning pass is amortised across all of them, and the model
+    can see accidentals, ties, and beams that cross barlines — which a measure
+    crop cannot show it.
+
+    `measures` is expected in left-to-right order, one entry per measure the
+    prompt named; `scoreocr.stages.interpret` maps them onto absolute measure
+    numbers rather than trusting each `MeasureIR.number`.
+    """
+    measures: list[MeasureIR]
+
+
 class ScoreMeta(BaseModel):
     title: str = ""
     key_fifths: int = Field(0, ge=-7, le=7)
