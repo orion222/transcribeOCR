@@ -5,21 +5,42 @@ from PIL import Image
 from scoreocr.models import PageGeometry, SystemBox
 from scoreocr.workspace import Workspace
 
-VERTICAL_MARGIN = 30  # px above/below system for ledger lines
-HORIZONTAL_PAD = 8
+HORIZONTAL_PAD_SPACES = 0.75  # slack outside each barline, in staff spaces
 
 
-def system_crop_box(system: SystemBox, margin: int = VERTICAL_MARGIN):
-    return (system.left, max(system.top - margin, 0),
-            system.right, system.bottom + margin)
+def system_crop_box(system: SystemBox):
+    """Crop box for a whole system, in page coordinates.
+
+    Vertically this is the system's content extent, measured from the ink in
+    `stages.geometry`, not its staff lines: ledger lines, high and low
+    noteheads, stems and beams all sit outside the staves, and how far outside
+    scales with the engraving rather than being a set number of pixels.
+
+    Interpret derives its coordinate translation from this same box, so a note's
+    y in the crop stays in step with the staff-line ys handed to the model.
+    """
+    # +1 on the far edges: left/right and the content bounds are all inclusive
+    # pixel indices, and PIL's box is not.
+    return (system.left, system.content_top,
+            system.right + 1, system.content_bottom + 1)
 
 
-def measure_crop_box(system: SystemBox, index: int, margin: int = VERTICAL_MARGIN):
-    x0 = max(system.barline_xs[index] - HORIZONTAL_PAD, 0)
-    x1 = system.barline_xs[index + 1] + HORIZONTAL_PAD
-    y0 = max(system.top - margin, 0)
-    y1 = system.bottom + margin
-    return (x0, y0, x1, y1)
+def measure_crop_box(system: SystemBox, index: int):
+    """Crop box for one measure, in page coordinates.
+
+    Vertically this is the whole system's content extent rather than the
+    measure's own, so every measure of a system is cropped to the same band and
+    a note reads at the same height wherever it falls.
+
+    Horizontally the slack outside the barlines is a fraction of the system's
+    staff spacing for the same reason the vertical bounds are: it has to hold an
+    accidental or a clef sitting against the barline, and how wide those are
+    scales with the engraving.
+    """
+    pad = max(1, round(system.staff_spacing * HORIZONTAL_PAD_SPACES))
+    x0 = max(system.barline_xs[index] - pad, 0)
+    x1 = system.barline_xs[index + 1] + pad
+    return (x0, system.content_top, x1, system.content_bottom + 1)
 
 
 def run_crop(ws: Workspace) -> None:

@@ -89,10 +89,14 @@ class StaffBox(BaseModel):
 
 
 class SystemBox(BaseModel):
-    top: int
+    top: int                    # outermost staff lines: treble top, bass bottom
     bottom: int
     left: int
     right: int
+    content_top: int            # ink extent, out past ledger lines and beams
+    content_bottom: int
+    staff_spacing: float        # measured px between adjacent staff lines
+
     staves: list[StaffBox]      # [treble, bass]
     barline_xs: list[int]       # includes left and right edges
     measure_numbers: list[int]  # absolute; len == len(barline_xs) - 1

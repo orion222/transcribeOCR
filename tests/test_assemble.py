@@ -22,6 +22,7 @@ def _geometry(page, numbers_by_system):
     staff = StaffBox(line_ys=[100, 112, 124, 136, 148])
     systems = [
         SystemBox(top=100, bottom=300, left=50, right=1000,
+                  content_top=60, content_bottom=340, staff_spacing=12.0,
                   staves=[staff, staff],
                   barline_xs=[50] + [50 + 100 * (i + 1) for i in range(len(nums))],
                   measure_numbers=nums)
