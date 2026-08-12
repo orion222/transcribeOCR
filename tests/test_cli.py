@@ -253,6 +253,41 @@ def test_serve_without_reload_passes_the_app_instance(tmp_path, monkeypatch):
     assert "reload" not in seen
 
 
+def test_serve_without_reload_exports_scoreocr_model(tmp_path, monkeypatch):
+    """/api/models' default now reads SCOREOCR_MODEL (see app.py), so
+    `serve --model X` must still export it even without --reload, or the
+    dropdown's preselection would silently diverge from what --model asked
+    for."""
+    import uvicorn
+
+    from scoreocr.web import app as app_module
+
+    monkeypatch.setattr(uvicorn, "run",
+                        lambda app, **kw: None)
+    monkeypatch.setattr(cli, "build_interpreter", lambda *a: StubInterpreter())
+    # setenv/delenv (rather than the bare os.environ write _serve itself does)
+    # so monkeypatch restores whatever was there before this test regardless
+    # of what _serve writes -- otherwise this leaks into later tests.
+    monkeypatch.delenv("SCOREOCR_MODEL", raising=False)
+
+    seen_create_app = {}
+    real_create_app = app_module.create_app
+
+    def spy_create_app(*args, **kwargs):
+        seen_create_app.update(kwargs)
+        return real_create_app(*args, **kwargs)
+
+    monkeypatch.setattr(app_module, "create_app", spy_create_app)
+
+    cli.main([
+        "serve", "--jobs-root", str(tmp_path / "jobs"),
+        "--model", "google/gemini-3.1-pro-preview",
+    ])
+
+    assert os.environ["SCOREOCR_MODEL"] == "google/gemini-3.1-pro-preview"
+    assert "provider" in seen_create_app
+
+
 def test_provider_flags_are_parsed_and_forwarded(tmp_path, synthetic_page, monkeypatch):
     seen = {}
 
