@@ -46,7 +46,7 @@ describe("UploadScreen", () => {
   it("coerces numeric metadata, preserves 0, and drops empty fields", async () => {
     const onConvert = vi.fn();
     const { container } = render(<UploadScreen onConvert={onConvert} />);
-    await waitFor(() => expect(screen.getByLabelText("Model")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Model" })).toBeInTheDocument());
 
     const fileInput = container.querySelector('input[type="file"]');
     fireEvent.change(fileInput, { target: { files: [pngFile("p1.png")] } });
@@ -67,7 +67,7 @@ describe("UploadScreen", () => {
   it("preselects the server's default model and shows its price", async () => {
     render(<UploadScreen onConvert={() => {}} />);
 
-    const select = await screen.findByLabelText("Model");
+    const select = await screen.findByRole("textbox", { name: "Model" });
     await waitFor(() =>
       expect(select).toHaveValue("Gemini 3.1 Pro · $2.00 / $12.00"));
     expect(screen.getByText(/per 1M tokens/i)).toBeInTheDocument();
@@ -75,7 +75,7 @@ describe("UploadScreen", () => {
 
   it("fetches the list once on mount, not when the dropdown opens", async () => {
     render(<UploadScreen onConvert={() => {}} />);
-    const select = await screen.findByLabelText("Model");
+    const select = await screen.findByRole("textbox", { name: "Model" });
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
 
     fireEvent.click(select);
@@ -86,7 +86,7 @@ describe("UploadScreen", () => {
 
   it("marks models that have not been run against this pipeline", async () => {
     render(<UploadScreen onConvert={() => {}} />);
-    fireEvent.click(await screen.findByLabelText("Model"));
+    fireEvent.click(await screen.findByRole("textbox", { name: "Model" }));
 
     expect(await screen.findByText(/Qwen3-VL 235B \(untested\)/)).toBeInTheDocument();
     expect(screen.getByText("Budget")).toBeInTheDocument();
@@ -96,7 +96,7 @@ describe("UploadScreen", () => {
     const onConvert = vi.fn();
     const { container } = render(<UploadScreen onConvert={onConvert} />);
 
-    const select = await screen.findByLabelText("Model");
+    const select = await screen.findByRole("textbox", { name: "Model" });
     fireEvent.change(container.querySelector('input[type="file"]'),
                      { target: { files: [pngFile("p1.png")] } });
 
@@ -120,7 +120,7 @@ describe("UploadScreen", () => {
     });
     render(<UploadScreen onConvert={() => {}} />);
 
-    const select = await screen.findByLabelText("Model");
+    const select = await screen.findByRole("textbox", { name: "Model" });
     await waitFor(() => expect(select).toHaveValue("Gemini 3.1 Pro · —"));
     expect(screen.getByText(/prices unavailable/i)).toBeInTheDocument();
     expect(screen.getByText(/conversion still works/i)).toBeInTheDocument();
@@ -128,14 +128,19 @@ describe("UploadScreen", () => {
 
   it("hides the selector when the provider is not OpenRouter", async () => {
     stubModels({ ...MODELS, provider: "anthropic" });
-    const { container } = render(<UploadScreen onConvert={() => {}} />);
+    const onConvert = vi.fn();
+    const { container } = render(<UploadScreen onConvert={onConvert} />);
 
     fireEvent.change(container.querySelector('input[type="file"]'),
                      { target: { files: [pngFile("p1.png")] } });
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /convert/i })).toBeEnabled());
 
-    expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Model" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /convert/i }));
+    await waitFor(() => expect(onConvert).toHaveBeenCalledTimes(1));
+    expect(onConvert.mock.calls[0][0].model).toBeNull();
   });
 
   it("hides the selector and still converts when the endpoint fails", async () => {
@@ -148,7 +153,7 @@ describe("UploadScreen", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /convert/i })).toBeEnabled());
 
-    expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Model" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /convert/i }));
     await waitFor(() => expect(onConvert).toHaveBeenCalledTimes(1));

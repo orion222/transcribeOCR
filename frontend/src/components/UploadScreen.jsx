@@ -151,12 +151,6 @@ export default function UploadScreen({ onConvert }) {
             onChange={setModel}
             allowDeselect={false}
             w="100%"
-            // Mantine keeps the closed dropdown's listbox mounted (hidden via
-            // an ancestor's inline style) by default. Its role="listbox" node
-            // carries the same aria-labelledby as the input, so under jsdom
-            // (which ignores computed visibility) getByLabelText("Model")
-            // matches both. Fully unmounting when closed avoids the clash.
-            comboboxProps={{ keepMounted: false }}
           />
         )}
 
