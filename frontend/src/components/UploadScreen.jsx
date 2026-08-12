@@ -142,10 +142,14 @@ export default function UploadScreen({ onConvert }) {
         {catalog && (
           <Select
             label="Model"
+            // The unavailable case has two distinct causes -- an unreachable
+            // catalogue, or one that answered but priced none of our curated
+            // ids -- and only the API knows which. Showing its own
+            // catalog.price_error rather than a hardcoded guess keeps this
+            // true in both cases instead of just the first.
             description={catalog.prices_available
               ? "USD per 1M tokens · live from OpenRouter"
-              : "Couldn't reach OpenRouter — prices unavailable. "
-                + "Conversion still works."}
+              : `${catalog.price_error} Conversion still works.`}
             data={modelGroups(catalog.models)}
             value={model}
             onChange={setModel}

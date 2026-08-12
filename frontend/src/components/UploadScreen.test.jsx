@@ -122,7 +122,8 @@ describe("UploadScreen", () => {
 
     const select = await screen.findByRole("textbox", { name: "Model" });
     await waitFor(() => expect(select).toHaveValue("Gemini 3.1 Pro · —"));
-    expect(screen.getByText(/prices unavailable/i)).toBeInTheDocument();
+    expect(screen.getByText(
+      /could not reach openrouter's model catalogue/i)).toBeInTheDocument();
     expect(screen.getByText(/conversion still works/i)).toBeInTheDocument();
   });
 
