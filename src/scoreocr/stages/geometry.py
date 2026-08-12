@@ -8,6 +8,9 @@ from scoreocr.workspace import Workspace
 
 ROW_LINE_FRACTION = 0.4    # a staff line spans ≥40% of page width
 BARLINE_FRACTION = 0.75    # a barline covers ≥75% of the system height
+CONTENT_GAP_SPACES = 1.5   # blank rows tolerated before a system's ink has ended
+CONTENT_PAD_SPACES = 0.5   # breathing room outside the outermost ink
+MIN_INK_PIXELS = 2         # dark pixels that make a row ink rather than speckle
 
 
 class GeometryConfidenceError(Exception):
@@ -85,6 +88,55 @@ def _group_staves(line_ys: list[int]) -> list[StaffBox]:
     return [StaffBox(line_ys=s) for s in staves]
 
 
+def _ink_edge(rows: np.ndarray, start: int, step: int, limit: int, gap: int) -> int:
+    """Farthest inked row reachable from `start` in direction `step`.
+
+    A system's music does not stop at its outermost staff line. Ledger lines,
+    high and low noteheads, stems, beams and slurs sit outside the staves, and
+    how far outside scales with the engraving: on the page that prompted this,
+    ink reached four staff spaces past the bass staff. Padding the staff lines
+    by a fixed pixel count therefore cannot work — the count that fits one scan
+    shears notes off another, and a sheared notehead is read as the wrong pitch.
+
+    So follow the ink instead. Content chains outward through stems and ledger
+    lines, so scanning row by row and stopping only after `gap` consecutive
+    blank rows walks out to the last note while the small breaks inside a chord,
+    or between a beam and the staff, do not end the walk early. `limit` is the
+    hard stop that keeps a run of ink from carrying the scan into whatever lies
+    beyond the system.
+    """
+    lo, hi = (limit, start) if step < 0 else (start, limit)
+    edge, blank, y = start, 0, start
+    while True:
+        y += step
+        if not lo <= y <= hi:
+            break
+        if rows[y]:
+            edge, blank = y, 0
+        else:
+            blank += 1
+            if blank > gap:
+                break
+    return edge
+
+
+def _content_bounds(dark: np.ndarray, system: SystemBox,
+                    limit_top: int, limit_bottom: int) -> tuple[int, int]:
+    """Vertical extent of everything belonging to `system`, ink included.
+
+    Both tolerances are in staff spaces rather than pixels, because that is the
+    unit music is engraved in: a note sits a whole number of spaces off the
+    staff whatever the scan resolution, so a ratio transfers between pages and
+    a pixel count does not.
+    """
+    rows = dark[:, system.left : system.right + 1].sum(axis=1) >= MIN_INK_PIXELS
+    gap = max(1, round(system.staff_spacing * CONTENT_GAP_SPACES))
+    pad = round(system.staff_spacing * CONTENT_PAD_SPACES)
+    top = _ink_edge(rows, system.top, -1, limit_top, gap)
+    bottom = _ink_edge(rows, system.bottom, 1, limit_bottom, gap)
+    return max(top - pad, limit_top), min(bottom + pad, limit_bottom)
+
+
 def detect_page_geometry(image_path: Path, page: str) -> PageGeometry:
     gray = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
     _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
@@ -113,12 +165,31 @@ def detect_page_geometry(image_path: Path, page: str) -> PageGeometry:
         if len(barline_xs) < 2:
             raise GeometryConfidenceError("no barlines found in system")
         n_measures = len(barline_xs) - 1
+        # Measured off this system's own staff lines, not the page's: staff size
+        # varies between scans and can vary down a single page.
+        spacing = float(np.median(
+            np.concatenate([np.diff(treble.line_ys), np.diff(bass.line_ys)])
+        ))
         systems.append(SystemBox(
             top=int(top), bottom=int(bottom), left=left, right=right,
+            content_top=int(top), content_bottom=int(bottom), staff_spacing=spacing,
             staves=[treble, bass], barline_xs=[int(x) for x in barline_xs],
             measure_numbers=list(range(next_measure, next_measure + n_measures)),
         ))
         next_measure += n_measures
+
+    # Content bounds come second because each system's is limited by its
+    # neighbours: the gutter between two systems belongs to whichever one's ink
+    # reaches into it, and the halfway line is where the claim changes hands.
+    for i, system in enumerate(systems):
+        limit_top = 0 if i == 0 else (systems[i - 1].bottom + system.top) // 2
+        limit_bottom = (
+            height - 1 if i == len(systems) - 1
+            else (system.bottom + systems[i + 1].top) // 2
+        )
+        system.content_top, system.content_bottom = _content_bounds(
+            dark, system, limit_top, limit_bottom
+        )
     return PageGeometry(page=page, width=width, height=height, systems=systems)
 
 

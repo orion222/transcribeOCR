@@ -17,7 +17,7 @@ deliberately re-runs interpret → assemble → render.
 |------|-------------|
 | `ingest.py` | `run_ingest` — every input becomes one grayscale PNG at `pages/pNN/source.png`, in reading order. PDFs rasterized at `RASTER_DPI = 300` via pypdfium2; images converted with Pillow. |
 | `geometry.py` | `run_geometry` / `detect_page_geometry` — pure OpenCV staff-line and barline detection. Raises `GeometryConfidenceError` on implausible output. |
-| `crop.py` | `run_crop` — writes `crops/systems/sNN.png` and `crops/measures/mNNN.png`. `measure_crop_box()` is shared with interpret. `crop_paths()` re-discovers them. |
+| `crop.py` | `run_crop` — writes `crops/systems/sNN.png` and `crops/measures/mNNN.png`. `system_crop_box()` and `measure_crop_box()` are shared with interpret, which derives its coordinate translation from them. Both crop to the system's measured content extent, never to a fixed margin. `crop_paths()` re-discovers them. |
 | `interpret.py` | `run_interpret` — the vision stage. Score metadata once, then one concurrent `ThreadPoolExecutor` call per measure, plus the duration bounce-back retry. |
 | `assemble.py` | `run_assemble` — writes the consolidated `output/score.musicxml` and a standalone `pages/pNN/output/page.musicxml`. `load_measures()` is reused by the web merge. |
 | `serialize.py` | `to_musicxml()` — the deterministic IR → MusicXML 4.0 writer. No I/O, no Workspace. |
@@ -92,9 +92,12 @@ One test module per stage, all under the repo-root `tests/` directory:
 `test_validate.py`, `test_render.py`, `test_selfcheck.py`.
 
 - Geometry tests run against the `synthetic_page`, `synthetic_page_with_brackets`,
-  and `synthetic_page_with_stems` fixtures in `tests/conftest.py`. **The latter two
-  exist solely to reproduce the phantom-line bugs described above** — a geometry
-  change that passes only the plain fixture is not verified.
+  `synthetic_page_with_stems`, `synthetic_page_with_ledger_notes`, and
+  `synthetic_page_mixed_scale` fixtures in `tests/conftest.py`. **All but the
+  first exist solely to reproduce a specific bug** — the phantom-line ones above,
+  then notes cropped off outside the staves, then the two systems of differing
+  staff size that no single pixel margin can serve. A geometry or crop change
+  that passes only the plain fixture is not verified.
 - Interpret tests inject a local `StubInterpreter` whose per-measure IR is
   supplied by a factory, which is how bounce-back is asserted.
 - Self-check tests need cairo (`DYLD_LIBRARY_PATH=/opt/homebrew/lib` on macOS).
@@ -104,7 +107,10 @@ One test module per stage, all under the repo-root `tests/` directory:
 - Signature is `run_<stage>(ws: Workspace, ...) -> None`, ending in
   `state.status = "<past-tense>"` + `ws.save_state(state)`.
 - Tunable thresholds are module-level named constants with a unit comment
-  (`ROW_LINE_FRACTION`, `BARLINE_FRACTION`, `VERTICAL_MARGIN`, `RASTER_DPI`).
+  (`ROW_LINE_FRACTION`, `BARLINE_FRACTION`, `CONTENT_GAP_SPACES`, `RASTER_DPI`).
+  Anything sized against the page is expressed as a fraction or in staff spaces,
+  never in pixels: staff size varies with scan resolution and down a single
+  page, so a pixel constant that fits one score shears notes off the next.
 - Pure functions are factored out of the `run_*` wrapper so they can be tested
   without a workspace: `detect_page_geometry`, `measure_crop_box`, `to_musicxml`,
   `validate_musicxml`, `render_file`.
