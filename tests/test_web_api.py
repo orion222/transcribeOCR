@@ -310,6 +310,21 @@ def test_models_endpoint_still_lists_everything_when_the_fetch_failed(
     assert all(m["output_per_mtok"] is None for m in body["models"])
 
 
+def test_models_endpoint_treats_a_successful_but_empty_catalogue_as_unpriced(
+        tmp_path, stub_prices):
+    """A fetch that succeeds but prices none of our curated ids is a catalogue
+    we cannot use -- reported as a price-unavailable state, same as an outage,
+    rather than served as a confident but empty dropdown."""
+    stub_prices({}, error=None)
+    body = _client(tmp_path).get("/api/models").json()
+
+    assert body["prices_available"] is False
+    assert body["price_error"]
+    assert len(body["models"]) == len(catalog.CURATED)
+    assert all(m["input_per_mtok"] is None for m in body["models"])
+    assert all(m["output_per_mtok"] is None for m in body["models"])
+
+
 def test_models_endpoint_preserves_the_curated_order(tmp_path, stub_prices):
     stub_prices({}, error="offline")
     body = _client(tmp_path).get("/api/models").json()

@@ -77,6 +77,14 @@ def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter,
         from scoreocr.cli import resolve_provider
 
         prices, error = catalog.cached_prices()
+        if error is None and not prices:
+            # A catalogue that reports zero prices for every curated id is a
+            # catalogue we cannot use, even though the request itself
+            # succeeded. Treating it as a failure -- rather than serving an
+            # empty dropdown that looks confident -- reuses the filter below
+            # to send the full list back out with null prices instead.
+            error = ("OpenRouter's catalogue did not list any of the models "
+                     "this app offers")
         try:
             resolved = resolve_provider(provider)
         except RuntimeError as exc:
