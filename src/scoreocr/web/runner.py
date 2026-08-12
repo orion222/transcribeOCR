@@ -72,10 +72,12 @@ def process_photo(store: BatchStore, broker: EventBroker, batch_id: str,
 
 def run_batch(store: BatchStore, broker: EventBroker, batch_id: str,
               build_interpreter) -> None:
-    store.update(batch_id, lambda m: setattr(m, "status", "processing"))
+    manifest = store.update(batch_id, lambda m: setattr(m, "status", "processing"))
     broker.publish(batch_id, {"type": "batch", "status": "processing"})
 
-    interpreter = build_interpreter()
+    # None means the batch expressed no preference, and the factory falls back
+    # to its own --model / SCOREOCR_MODEL / registry-default chain.
+    interpreter = build_interpreter(manifest.model)
     for ref in sorted(store.load(batch_id).photos, key=lambda p: p.order):
         try:
             process_photo(store, broker, batch_id, ref.photo_id, interpreter)

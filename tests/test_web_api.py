@@ -188,3 +188,74 @@ def test_create_batch_rejects_a_model_outside_the_curated_list(tmp_path):
     assert "google/gemini-3-pro" in resp.json()["detail"]
     assert DEFAULT_MODEL in resp.json()["detail"], "the error should name valid ids"
     assert not list((tmp_path / "jobs").glob("batch-*")), "nothing was created"
+
+
+def test_the_batchs_model_reaches_the_interpreter_factory(tmp_path):
+    from tests.conftest import draw_page
+
+    seen = []
+
+    def factory(model):
+        seen.append(model)
+        return StubInterpreter(model)
+
+    app = create_app(tmp_path / "jobs", build_interpreter=factory)
+    client = TestClient(app)
+
+    bid = client.post("/api/batches",
+                      json={"model": "openai/gpt-5.1"}).json()["batch_id"]
+    client.post(f"/api/batches/{bid}/photos",
+                files=[("files", ("p1.png", _png_bytes(draw_page), "image/png"))])
+    client.post(f"/api/batches/{bid}/start")
+    _wait_complete(client, bid)
+
+    assert seen == ["openai/gpt-5.1"]
+
+
+def test_no_model_on_the_batch_leaves_the_factorys_default_in_place(tmp_path):
+    """None must mean "you decide" so --model and SCOREOCR_MODEL still work."""
+    from tests.conftest import draw_page
+
+    seen = []
+
+    def factory(model):
+        seen.append(model)
+        return StubInterpreter(model)
+
+    app = create_app(tmp_path / "jobs", build_interpreter=factory)
+    client = TestClient(app)
+
+    bid = client.post("/api/batches", json={}).json()["batch_id"]
+    client.post(f"/api/batches/{bid}/photos",
+                files=[("files", ("p1.png", _png_bytes(draw_page), "image/png"))])
+    client.post(f"/api/batches/{bid}/start")
+    _wait_complete(client, bid)
+
+    assert seen == [None]
+
+
+def test_retry_rebuilds_the_interpreter_with_the_batchs_model(tmp_path):
+    from tests.conftest import draw_page
+
+    seen = []
+
+    def factory(model):
+        seen.append(model)
+        return StubInterpreter(model)
+
+    app = create_app(tmp_path / "jobs", build_interpreter=factory)
+    client = TestClient(app)
+
+    bid = client.post("/api/batches",
+                      json={"model": "openai/gpt-5.1"}).json()["batch_id"]
+    pid = client.post(
+        f"/api/batches/{bid}/photos",
+        files=[("files", ("p1.png", _png_bytes(draw_page), "image/png"))],
+    ).json()["photos"][0]["photo_id"]
+    client.post(f"/api/batches/{bid}/start")
+    _wait_complete(client, bid)
+
+    client.post(f"/api/batches/{bid}/photos/{pid}/retry")
+    _wait_complete(client, bid)
+
+    assert seen == ["openai/gpt-5.1", "openai/gpt-5.1"]

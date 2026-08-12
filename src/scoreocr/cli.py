@@ -241,10 +241,19 @@ def _serve(args) -> int:
 
     from scoreocr.web.app import create_app
 
+    if args.model:
+        os.environ["SCOREOCR_MODEL"] = args.model
+
     app = create_app(
         args.jobs_root,
-        build_interpreter=partial(build_interpreter, args.provider, args.model,
-                                  args.fast_model, args.effort),
+        # The partial pins the provider and the two escalation dials; only the
+        # model arrives per batch, positionally, and build_interpreter falls back
+        # to SCOREOCR_MODEL when it is None. Keeping --fast-model / --effort
+        # pinned here is what stops a dropdown choice from silently discarding
+        # the operator's cost strategy: the batch's model becomes the escalation
+        # tier, and the first pass still uses --fast-model when one is set.
+        build_interpreter=partial(build_interpreter, args.provider,
+                                  fast_model=args.fast_model, effort=args.effort),
     )
     uvicorn.run(app, host=args.host, port=args.port)
     return 0

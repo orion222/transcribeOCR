@@ -19,7 +19,7 @@ def stub_ir(number: int, confidence: float = 0.9) -> MeasureIR:
 
 
 class StubInterpreter(Interpreter):
-    def __init__(self):
+    def __init__(self, model=None):
         super().__init__(client=None)
 
     def read_score_meta(self, page_image):

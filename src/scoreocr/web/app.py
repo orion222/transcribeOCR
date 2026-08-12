@@ -21,9 +21,9 @@ class CreateBatchBody(BaseModel):
     model: str | None = None
 
 
-def _default_build_interpreter():
+def _default_build_interpreter(model: str | None = None):
     from scoreocr.cli import build_interpreter
-    return build_interpreter()
+    return build_interpreter(model=model)
 
 
 def app_from_env() -> FastAPI:
@@ -32,9 +32,9 @@ def app_from_env() -> FastAPI:
     Reloading re-imports the app in a fresh child process on every edit, so
     uvicorn needs an import string rather than the instance the CLI builds —
     which means the CLI's arguments have to reach the child as environment
-    instead. `SCOREOCR_JOBS_ROOT` carries the jobs root; provider and model need
-    nothing here, since the default `build_interpreter` already reads
-    `SCOREOCR_PROVIDER` / `SCOREOCR_MODEL`.
+    instead. `SCOREOCR_JOBS_ROOT` carries the jobs root; `SCOREOCR_PROVIDER` /
+    `SCOREOCR_MODEL` carry the provider and the server-level default model,
+    which a batch's own `model` overrides when it has one.
     """
     return create_app(Path(os.environ.get("SCOREOCR_JOBS_ROOT", "data/jobs")))
 
@@ -170,7 +170,7 @@ def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter) ->
 
         def _work():
             from scoreocr.web.runner import process_photo
-            interpreter = build_interpreter()
+            interpreter = build_interpreter(store.load(bid).model)
             process_photo(store, broker, bid, pid, interpreter)
 
             def _finalize(m):
