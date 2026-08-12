@@ -161,7 +161,13 @@ def cached_prices(time_fn=time.monotonic,
                 return prices, error
 
     try:
-        prices, error = fetch_prices(http_client=http_client), None
+        prices = fetch_prices(http_client=http_client)
+        # A catalogue that prices none of our curated ids is one we cannot use,
+        # even though the request succeeded. Classifying it here rather than at
+        # the endpoint is what earns it FAILURE_TTL: cached as a success it
+        # would pin the dashed-price state for SUCCESS_TTL.
+        error = None if prices else ("OpenRouter's catalogue did not list any "
+                                     "of the models this app offers")
     except (httpx.HTTPError, ValueError, OSError) as exc:
         prices, error = {}, f"could not reach OpenRouter's model catalogue: {exc}"
 

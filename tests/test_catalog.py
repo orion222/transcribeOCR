@@ -199,3 +199,33 @@ def test_a_failure_retries_past_the_failure_ttl_and_a_success_replaces_it():
 def test_the_failure_ttl_is_much_shorter_than_the_success_ttl():
     assert catalog.SUCCESS_TTL == 600.0
     assert catalog.FAILURE_TTL == 30.0
+
+
+def _empty():
+    return httpx.Response(200, json={"data": []})
+
+
+def test_a_successful_but_empty_catalogue_is_an_error_held_for_the_failure_ttl():
+    """A fetch that succeeds but prices none of our curated ids is a catalogue
+    we cannot use. It must be classified as an error at cache time -- cached as
+    a success it would pin the dashed-price state for the full SUCCESS_TTL
+    instead of the much shorter FAILURE_TTL a one-off blip deserves."""
+    clock = _Clock()
+    http, calls = _counting_client([_empty, _ok])
+    with http:
+        prices, error = catalog.cached_prices(time_fn=clock, http_client=http)
+        assert prices == {}
+        assert error, "an empty catalogue must be reported as an error"
+
+        clock.advance(catalog.FAILURE_TTL - 1)
+        _, error = catalog.cached_prices(time_fn=clock, http_client=http)
+        assert calls["n"] == 1, "still inside FAILURE_TTL"
+        assert error
+
+        clock.advance(2)
+        assert clock.now < 1000.0 + catalog.SUCCESS_TTL, "still inside SUCCESS_TTL"
+        prices, error = catalog.cached_prices(time_fn=clock, http_client=http)
+
+    assert calls["n"] == 2, "must be retried at FAILURE_TTL, not SUCCESS_TTL"
+    assert error is None
+    assert "google/gemini-3.1-pro-preview" in prices
