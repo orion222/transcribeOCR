@@ -18,13 +18,33 @@ def zoom(img: Image.Image, x0: int, y0: int, x1: int, y1: int, scale: int = 4) -
     return region.resize((region.width * scale, region.height * scale), Image.LANCZOS)
 
 
-def grid_overlay(img: Image.Image, line_ys: list[int], beat_xs: list[int]) -> Image.Image:
+def grid_overlay(img: Image.Image, line_ys: list[int], beat_xs: list[int],
+                 barline_xs: list[int] | None = None,
+                 measure_numbers: list[int] | None = None) -> Image.Image:
+    """Draw the geometry stage's findings onto the crop as coloured guides.
+
+    Red horizontals mark staff lines, blue verticals mark beat subdivisions.
+    When a system is being read as a whole, `barline_xs` adds green verticals at
+    the detected measure boundaries and `measure_numbers` labels the span
+    between each pair — so the model can tie what it sees to the absolute
+    measure numbers the prompt asked it to return, rather than counting
+    barlines itself.
+    """
     out = img.convert("RGB")
     draw = ImageDraw.Draw(out)
     for y in line_ys:
         draw.line([(0, y), (out.width, y)], fill=(255, 0, 0), width=1)
     for x in beat_xs:
         draw.line([(x, 0), (x, out.height)], fill=(0, 0, 255), width=1)
+    for x in barline_xs or []:
+        draw.line([(x, 0), (x, out.height)], fill=(0, 160, 0), width=2)
+    for index, number in enumerate(measure_numbers or []):
+        # Label the midpoint of the span the barline pair delimits. Guard the
+        # index: a caller passing more numbers than spans would otherwise raise.
+        if barline_xs is None or index + 1 >= len(barline_xs):
+            break
+        midpoint = (barline_xs[index] + barline_xs[index + 1]) // 2
+        draw.text((midpoint, 2), str(number), fill=(0, 160, 0))
     return out
 
 
@@ -32,8 +52,8 @@ TOOL_DEFINITIONS = [
     {
         "name": "zoom",
         "description": (
-            "Enlarge a region of the measure crop 4x for closer inspection. "
-            "Coordinates are pixels in the measure crop you were shown. Use this "
+            "Enlarge a region of the image 4x for closer inspection. "
+            "Coordinates are pixels in the first image you were shown. Use this "
             "when an accidental, dot, ledger line, or notehead position is ambiguous."
         ),
         "input_schema": {
@@ -48,9 +68,11 @@ TOOL_DEFINITIONS = [
     {
         "name": "grid_overlay",
         "description": (
-            "Return the measure crop with red horizontal guides on every staff line "
-            "and blue vertical beat guides. Use this to resolve exact notehead "
-            "positions relative to staff lines and spaces."
+            "Return the image with red horizontal guides on every staff line and "
+            "blue vertical beat guides; when you were shown a whole system, green "
+            "verticals mark the barlines and each measure span is labelled with its "
+            "number. Use this to resolve exact notehead positions relative to staff "
+            "lines and spaces, or to confirm which measure a note belongs to."
         ),
         "input_schema": {"type": "object", "properties": {}},
     },

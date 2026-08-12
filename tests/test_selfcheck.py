@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from scoreocr.claude.interpreter import Interpreter
-from scoreocr.models import Event, MeasureIR, Pitch, ScoreMeta
+from scoreocr.models import Event, MeasureIR, Pitch, ScoreMeta, SystemIR
 from scoreocr.stages.selfcheck import Discrepancy, DiscrepancyReport, run_selfcheck
 from scoreocr.stages.assemble import run_assemble
 from scoreocr.stages.crop import run_crop
@@ -31,6 +31,10 @@ class StubInterpreter(Interpreter):
     def interpret_measure(self, ctx):
         self.reinterpreted.append(ctx.number)
         return _good_ir(ctx.number), {"input_tokens": 0, "output_tokens": 0}
+
+    def interpret_system(self, ctx):
+        system = SystemIR(measures=[_good_ir(n) for n in ctx.measure_numbers])
+        return system, {"input_tokens": 0, "output_tokens": 0}
 
     def compare_images(self, source, rendered, measure_numbers):
         return self.reports.pop(0), {"input_tokens": 0, "output_tokens": 0}

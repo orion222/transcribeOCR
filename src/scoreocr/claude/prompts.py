@@ -1,8 +1,8 @@
 from scoreocr.models import DIVISIONS, MeasureIR, ScoreMeta
 
 SYSTEM_PROMPT = f"""You are an expert music engraver transcribing piano sheet music.
-You read one measure of a grand staff (treble + bass) at a time and produce a
-structured transcription.
+You read a grand staff (treble + bass) — either one whole system or a single
+measure of it — and produce a structured transcription.
 
 Conventions:
 - durations are integers with {DIVISIONS} divisions per quarter note
@@ -15,7 +15,53 @@ Conventions:
 - set `confidence` (0.0-1.0) honestly; describe anything ambiguous in `notes`
 
 Use the zoom and grid_overlay tools when a detail is ambiguous. You may use at most
-3 tool calls per measure; then you must commit to a reading."""
+3 tool calls per request; then you must commit to a reading."""
+
+
+def _meta_lines(meta: ScoreMeta) -> str:
+    return (
+        f"Key signature: {meta.key_fifths} fifths. Time signature: "
+        f"{meta.time_beats}/{meta.time_beat_type}. "
+        f"Expected duration per voice per measure: "
+        f"{DIVISIONS * meta.time_beats * 4 // meta.time_beat_type} divisions."
+    )
+
+
+def system_message(ctx) -> list[dict]:
+    """Ask for every measure of one system in a single call.
+
+    One image and one reasoning pass covers the whole system, and the model can
+    resolve accidental persistence, ties, and beams that cross barlines — none
+    of which are visible in an isolated measure crop.
+    """
+    from scoreocr.claude.tools import image_to_content_block
+
+    numbers = ctx.measure_numbers
+    lines = [
+        f"Transcribe all {len(numbers)} measures of this grand-staff system. "
+        f"Reading left to right, they are measures "
+        f"{', '.join(str(n) for n in numbers)}.",
+        _meta_lines(ctx.meta),
+        "The image is the complete system. Barlines divide it into exactly the "
+        "measures listed above, in that order.",
+        "Return one MeasureIR per measure in `measures`, in the same left-to-right "
+        "order, setting each `number` to the absolute measure number given above.",
+        "Because you can see the whole system at once, resolve accidental "
+        "persistence within each measure and read ties, slurs, and beams that "
+        "cross barlines correctly.",
+        "Set each measure's `confidence` independently and honestly — a measure "
+        "you could not read cleanly should say so rather than be guessed at, so "
+        "it can be re-examined on its own.",
+    ]
+    if ctx.feedback:
+        lines.append(f"Reviewer feedback on an earlier reading: {ctx.feedback}")
+    lines.append("Respond with the SystemIR JSON.")
+    return [
+        {"role": "user", "content": [
+            image_to_content_block(ctx.crop),
+            {"type": "text", "text": "\n".join(lines)},
+        ]}
+    ]
 
 
 def measure_message(ctx) -> list[dict]:
@@ -24,9 +70,7 @@ def measure_message(ctx) -> list[dict]:
     meta: ScoreMeta = ctx.meta
     lines = [
         f"Transcribe measure {ctx.number}.",
-        f"Key signature: {meta.key_fifths} fifths. Time signature: "
-        f"{meta.time_beats}/{meta.time_beat_type}. "
-        f"Expected duration per voice: {DIVISIONS * meta.time_beats * 4 // meta.time_beat_type} divisions.",
+        _meta_lines(meta),
         "First image: the measure crop. Second image: the full system for context "
         "(beams/ties may cross into neighbors).",
     ]

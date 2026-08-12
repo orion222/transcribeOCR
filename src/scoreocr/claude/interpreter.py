@@ -8,10 +8,16 @@ from scoreocr.claude.schema import to_output_schema
 from scoreocr.claude.tools import (
     TOOL_DEFINITIONS, grid_overlay, image_to_content_block, zoom,
 )
-from scoreocr.models import MeasureIR, ScoreMeta
+from scoreocr.models import MeasureIR, ScoreMeta, SystemIR
 
 MODEL = "claude-opus-4-8"
 MAX_TOOL_CALLS = 3
+MAX_TOKENS = 16000
+# Effort for a first-pass read. Output tokens dominate the cost of this pipeline,
+# and effort is the dial on them; `high` is reserved for the escalation tier,
+# which only ever sees the measures the first pass could not read cleanly.
+DEFAULT_EFFORT = "medium"
+ESCALATION_EFFORT = "high"
 
 
 @dataclass
@@ -27,16 +33,47 @@ class MeasureContext:
     feedback: str | None = None
 
 
+@dataclass
+class SystemContext:
+    """One grand-staff system, read as a single unit.
+
+    `crop` is the system image; `staff_line_ys` and `barline_xs` are the geometry
+    stage's findings translated into that crop's coordinate space, so the
+    grid_overlay tool can draw them and label each measure span.
+    """
+    measure_numbers: list[int]
+    crop: Image.Image
+    meta: ScoreMeta
+    staff_line_ys: list[int]
+    barline_xs: list[int] = field(default_factory=list)
+    beat_xs: list[int] = field(default_factory=list)
+    feedback: str | None = None
+
+
 class Interpreter:
-    def __init__(self, client, model: str = MODEL, max_tool_calls: int = MAX_TOOL_CALLS):
+    """Turns crops into measure IR via a vision model.
+
+    `escalation` is an optional second, more capable (or higher-effort)
+    Interpreter. The interpret stage reads whole systems on this instance and
+    hands only the measures that fail validation to the escalation tier, so
+    frontier-model tokens are spent on the hard measures rather than all of them.
+    """
+
+    def __init__(self, client, model: str = MODEL,
+                 max_tool_calls: int = MAX_TOOL_CALLS, *,
+                 effort: str = DEFAULT_EFFORT, max_tokens: int = MAX_TOKENS,
+                 escalation: "Interpreter | None" = None):
         self.client = client
         self.model = model
         self.max_tool_calls = max_tool_calls
+        self.effort = effort
+        self.max_tokens = max_tokens
+        self.escalation = escalation
 
     def _base_kwargs(self, schema: dict) -> dict:
         return {
             "model": self.model,
-            "max_tokens": 16000,
+            "max_tokens": self.max_tokens,
             # cache_control on the stable prefix (tools + system). Note: below
             # the model's minimum cacheable prefix this is a silent no-op, but
             # it pays off as the prompt grows and costs nothing either way.
@@ -47,16 +84,20 @@ class Interpreter:
             }],
             "thinking": {"type": "adaptive"},
             "output_config": {
-                "effort": "high",
+                "effort": self.effort,
                 "format": {"type": "json_schema", "schema": schema},
             },
             "tools": TOOL_DEFINITIONS,
         }
 
-    def _execute_tool(self, ctx: MeasureContext, name: str, tool_input: dict) -> dict:
+    def _execute_tool(self, ctx, name: str, tool_input: dict) -> dict:
         if name == "zoom":
             img = zoom(ctx.crop, tool_input["x0"], tool_input["y0"],
                        tool_input["x1"], tool_input["y1"])
+        elif isinstance(ctx, SystemContext):
+            img = grid_overlay(ctx.crop, ctx.staff_line_ys, ctx.beat_xs,
+                               barline_xs=ctx.barline_xs,
+                               measure_numbers=ctx.measure_numbers)
         else:
             img = grid_overlay(ctx.crop, ctx.staff_line_ys, ctx.beat_xs)
         return image_to_content_block(img)
@@ -72,9 +113,13 @@ class Interpreter:
             "output_tokens": sum(r.usage.output_tokens for r in responses),
         }
 
-    def interpret_measure(self, ctx: MeasureContext) -> tuple[MeasureIR, dict]:
-        messages = prompts.measure_message(ctx)
-        kwargs = self._base_kwargs(to_output_schema(MeasureIR))
+    def _tool_loop(self, ctx, messages: list[dict], schema: dict) -> tuple[str, list]:
+        """Run the bounded zoom/grid_overlay loop, returning its final text.
+
+        Shared by the per-measure and per-system reads: only the prompt and the
+        output schema differ between them.
+        """
+        kwargs = self._base_kwargs(schema)
         responses = []
         tool_calls_used = 0
         while True:
@@ -105,8 +150,18 @@ class Interpreter:
             messages.append({"role": "user", "content": results})
             if tool_calls_used >= self.max_tool_calls:
                 kwargs["tool_choice"] = {"type": "none"}
-        ir = MeasureIR.model_validate(json.loads(self._final_text(response)))
-        return ir, self._usage_of(responses)
+        return self._final_text(response), responses
+
+    def interpret_measure(self, ctx: MeasureContext) -> tuple[MeasureIR, dict]:
+        text, responses = self._tool_loop(
+            ctx, prompts.measure_message(ctx), to_output_schema(MeasureIR))
+        return MeasureIR.model_validate(json.loads(text)), self._usage_of(responses)
+
+    def interpret_system(self, ctx: SystemContext) -> tuple[SystemIR, dict]:
+        """Read every measure of one system in a single call."""
+        text, responses = self._tool_loop(
+            ctx, prompts.system_message(ctx), to_output_schema(SystemIR))
+        return SystemIR.model_validate(json.loads(text)), self._usage_of(responses)
 
     def read_score_meta(self, page_image: Image.Image) -> tuple[ScoreMeta, dict]:
         kwargs = self._base_kwargs(to_output_schema(ScoreMeta))

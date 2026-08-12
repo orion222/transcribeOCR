@@ -9,6 +9,11 @@ VERTICAL_MARGIN = 30  # px above/below system for ledger lines
 HORIZONTAL_PAD = 8
 
 
+def system_crop_box(system: SystemBox, margin: int = VERTICAL_MARGIN):
+    return (system.left, max(system.top - margin, 0),
+            system.right, system.bottom + margin)
+
+
 def measure_crop_box(system: SystemBox, index: int, margin: int = VERTICAL_MARGIN):
     x0 = max(system.barline_xs[index] - HORIZONTAL_PAD, 0)
     x1 = system.barline_xs[index + 1] + HORIZONTAL_PAD
@@ -26,9 +31,8 @@ def run_crop(ws: Workspace) -> None:
         (crops / "systems").mkdir(exist_ok=True)
         (crops / "measures").mkdir(exist_ok=True)
         for si, system in enumerate(geo.systems, start=1):
-            box = (system.left, max(system.top - VERTICAL_MARGIN, 0),
-                   system.right, system.bottom + VERTICAL_MARGIN)
-            img.crop(box).save(crops / "systems" / f"s{si:02d}.png")
+            img.crop(system_crop_box(system)).save(
+                crops / "systems" / f"s{si:02d}.png")
             for mi, number in enumerate(system.measure_numbers):
                 img.crop(measure_crop_box(system, mi)).save(
                     crops / "measures" / f"m{number:03d}.png"

@@ -53,16 +53,33 @@ images/PDF
 
 4. **interpret** — The vision step (see [Providers](#providers) for how the
    model is chosen; default `anthropic/claude-opus-4.5` via OpenRouter). One
-   score-metadata call per page (key, time signature, title), then one call
-   per measure. Each measure call runs a **bounded tool loop**: the model may
-   call `zoom` or `grid_overlay` on the crop up to 3 times to look closer,
-   then is forced to return a structured `MeasureIR` (notes, chords, rests,
-   rhythm, beams, ties, tuplets, dynamics/tempo/harmony directions) via
-   structured outputs. Measures are interpreted concurrently. If a measure's
-   note durations don't sum to the time signature, it is automatically
-   re-interpreted once with that discrepancy as feedback ("bounce-back").
-   A measure that still fails is written as an `mNNN.error.json` sidecar and
-   the job continues — one bad measure never kills the run.
+   score-metadata call per score (key, time signature, title), then a
+   **two-tier read** of the music, because output tokens dominate this
+   pipeline's cost and most measures are easy:
+
+   *First pass* — one call per grand-staff **system**, returning a `SystemIR`
+   (a list of `MeasureIR`). Batching a system is both cheaper and more accurate
+   than one call per measure: the system image is uploaded once instead of once
+   per measure, one reasoning pass is amortised across every measure in it, and
+   the model can see accidentals, ties, and beams that cross barlines — which an
+   isolated measure crop cannot show it. Systems are read concurrently, at
+   `--effort medium` by default.
+
+   *Escalation* — only measures that come back unusable are re-read one at a
+   time on the stronger tier (`--model`, always at high effort). A measure
+   escalates when its note durations don't sum to the time signature, when the
+   model reports confidence below 0.75, when it was skipped entirely, or when
+   its system's call failed outright. Escalated reads receive the rejected
+   attempt and the reason as feedback.
+
+   Both tiers run the same **bounded tool loop**: the model may call `zoom` or
+   `grid_overlay` up to 3 times to look closer, then is forced to return
+   structured output (notes, chords, rests, rhythm, beams, ties, tuplets,
+   dynamics/tempo/harmony directions). On a system read, `grid_overlay` also
+   marks the barlines and labels each measure span with its number.
+
+   A measure that fails both tiers is written as an `mNNN.error.json` sidecar
+   and the job continues — one bad measure never kills the run.
 
 5. **assemble** — Deterministically serializes the measure IR into MusicXML
    4.0: one piano part, two staves (treble = voice 1 / staff 1, bass =
@@ -122,14 +139,20 @@ any vision model worth pointing at this pipeline.
 | `openrouter` (default) | `OPENROUTER_API_KEY` | `anthropic/claude-opus-4.5` |
 | `anthropic` | `ANTHROPIC_API_KEY` | `claude-opus-4-8` |
 
-Both `run` and `serve` take `--provider` and `--model`; the equivalent
-environment variables are `SCOREOCR_PROVIDER` and `SCOREOCR_MODEL`, and flags
-win over them. Point it at any OpenRouter model that supports vision, tool
+Both `run` and `serve` take `--provider`, `--model`, `--fast-model`, and
+`--effort`; the equivalent environment variables are `SCOREOCR_PROVIDER`,
+`SCOREOCR_MODEL`, `SCOREOCR_FAST_MODEL`, and `SCOREOCR_EFFORT`, and flags win
+over them. Point it at any OpenRouter model that supports vision, tool
 calling, and structured outputs:
 
 ```bash
 score-transcribe run page.png --model google/gemini-3-pro-preview
 score-transcribe run page.png --provider anthropic          # Anthropic API directly
+
+# Cheap first pass, strong model only for the measures that need it:
+score-transcribe run page.png \
+  --fast-model anthropic/claude-sonnet-4.5 \
+  --model anthropic/claude-opus-4.5
 ```
 
 Requests are sent with `provider.require_parameters`, so OpenRouter only routes
@@ -186,17 +209,40 @@ Options:
 | `pages` | — | One or more input images or a PDF, in reading order. |
 | `--self-check` | off | Render-vs-source comparison + auto-correction pass (see stage 8). |
 | `--jobs-root DIR` | `data/jobs` | Where job directories are created. |
-| `--max-workers N` | `4` | Concurrency for per-measure interpretation. |
+| `--max-workers N` | `4` | Concurrency for interpretation. |
+| `--model ID` | provider default | Model used to re-read measures the first pass could not read cleanly. |
+| `--fast-model ID` | `--model` | Cheaper model for the first pass over each system. |
+| `--effort LEVEL` | `medium` | Reasoning effort for the first pass (`low`–`max`). Re-reads always run at high effort. |
 
 Exit code is `0` on success, `1` if validation reported issues or a stage
 failed. On failure the job is not left in a mystery state: `job.json` records
 `status: "failed:<stage>"` and an `error` message, and the CLI prints the
 failing stage to stderr.
 
-Rough cost intuition: a page costs about one metadata call plus one call per
-measure (plus up to 3 extra tool calls for measures the model chooses to zoom
-into), so a typical page is a few dozen frontier-model calls. Switching
-`--model` to something cheaper is the main cost lever.
+### Cost
+
+Output tokens — the model's reasoning, not the images — are the bulk of the
+bill, so the levers that matter are the ones that reduce reasoning per unit of
+music. A page costs one metadata call plus one call per system (a handful, not a
+few dozen), plus one call per measure that fails validation.
+
+Three dials, roughly in order of impact:
+
+- **`--fast-model`** is the biggest one. Point the first pass at a cheaper model
+  and let only the measures that fail validation reach `--model`. If most
+  measures pass on the cheap tier, total cost drops several-fold; if the cheap
+  model is too weak for your scores, you pay for both tiers, so check the
+  escalation rate on one page before committing to it. `job.json` records
+  `input_tokens` / `output_tokens` for the whole run.
+- **`--effort`** trades first-pass accuracy for output tokens directly. `medium`
+  is the default; `low` is worth trying on clean, engraved scores, and pushes
+  more work onto the escalation tier on messy ones.
+- **`--model`** sets the ceiling. Escalation only sees the hard measures, so a
+  strong model here costs much less than it did when every measure went through
+  it.
+
+Because per-measure reads are now the exception rather than the rule, raising
+`--max-workers` mostly affects how many systems are read at once.
 
 ## Output layout
 
