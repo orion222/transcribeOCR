@@ -3,6 +3,13 @@ import { render, screen, fireEvent, waitFor } from "./testUtils.jsx";
 
 vi.mock("html-midi-player", () => ({}));
 vi.mock("./api.js", () => ({
+  // UploadScreen fetches the model catalog on mount. Not stubbing it here
+  // would throw inside that effect; returning a non-OpenRouter provider
+  // keeps the dropdown hidden, so this test's DOM is unaffected.
+  getModels: vi.fn(async () => ({
+    provider: "anthropic", default: null, prices_available: false,
+    price_error: null, models: [],
+  })),
   createBatch: vi.fn(async () => { throw new Error("boom-network"); }),
   uploadPhotos: vi.fn(),
   startBatch: vi.fn(),

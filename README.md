@@ -155,10 +155,26 @@ score-transcribe run page.png \
   --model anthropic/claude-opus-4.5
 ```
 
-Model ids must match OpenRouter's catalogue exactly; a near-miss is a 404 at the
-first call, not a warning. Check one with
+In the web app the model is chosen per batch from a dropdown on the upload
+screen, which lists a curated set of models alongside their input and output
+prices per million tokens, read live from OpenRouter's public catalogue. The
+list lives in `src/scoreocr/catalog.py`; `--model` (or `SCOREOCR_MODEL`) sets
+the default a batch gets when it names no model of its own. Only `--provider
+openrouter` servers show the dropdown — the ids are OpenRouter-namespaced and
+mean nothing to the Anthropic API.
+
+Prices come from the catalogue rather than from source, because hand-recorded
+prices drift and a stale number shown as a current one is worse than no number.
+When the catalogue is unreachable the dropdown still works and the prices show
+as `—`. Only the prompt and completion prices are shown; the catalogue's
+per-image, reasoning-token, and long-context override prices are not folded in.
+
+On the CLI, model ids must match OpenRouter's catalogue exactly; a near-miss is
+a 404 at the first call, not a warning. Check one with
 `curl -s https://openrouter.ai/api/v1/models | grep <id>` before committing it
-to a config.
+to a config. The web app's dropdown cannot hit this — an id absent from the
+catalogue is never offered, and a model outside the curated list is rejected
+with a 400 before anything is uploaded.
 
 Requests are sent with `provider.require_parameters`, so OpenRouter only routes
 to endpoints that actually honour the JSON schema and tool definitions — a model

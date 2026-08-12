@@ -99,3 +99,12 @@ HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
 if (!SVGElement.prototype.getBBox) {
   SVGElement.prototype.getBBox = () => ({ x: 0, y: 0, width: 0, height: 0 });
 }
+
+// jsdom does not implement scrollIntoView. Mantine's Combobox schedules a
+// timeout to scroll the active option into view whenever it changes; without
+// a stub that timeout throws after the test has already finished, which
+// vitest reports as an unhandled error and fails the run even though every
+// assertion passed.
+if (!HTMLElement.prototype.scrollIntoView) {
+  HTMLElement.prototype.scrollIntoView = () => {};
+}
