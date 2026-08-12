@@ -254,6 +254,9 @@ def _serve(args) -> int:
         # tier, and the first pass still uses --fast-model when one is set.
         build_interpreter=partial(build_interpreter, args.provider,
                                   fast_model=args.fast_model, effort=args.effort),
+        # /api/models needs the flag too: without --reload it never reaches the
+        # environment, so resolve_provider could not otherwise see it.
+        provider=args.provider,
     )
     uvicorn.run(app, host=args.host, port=args.port)
     return 0

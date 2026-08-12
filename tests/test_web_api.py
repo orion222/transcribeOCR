@@ -2,8 +2,10 @@ import io
 import json as _json_mod
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
+from scoreocr import catalog
 from scoreocr.catalog import DEFAULT_MODEL
 from scoreocr.web.app import app_from_env, create_app
 from tests.test_cli import StubInterpreter
@@ -259,3 +261,79 @@ def test_retry_rebuilds_the_interpreter_with_the_batchs_model(tmp_path):
     _wait_complete(client, bid)
 
     assert seen == ["openai/gpt-5.1", "openai/gpt-5.1"]
+
+
+@pytest.fixture
+def stub_prices(monkeypatch):
+    """Replace the module attribute, not an imported name — app.py calls
+    `catalog.cached_prices()` through the module so this reaches it."""
+    def install(prices, error=None):
+        monkeypatch.setattr(catalog, "cached_prices",
+                            lambda *a, **kw: (prices, error))
+
+    return install
+
+
+def test_models_endpoint_reports_prices_per_million_tokens(tmp_path, stub_prices):
+    stub_prices({DEFAULT_MODEL: catalog.Price(2.0, 12.0)})
+    body = _client(tmp_path).get("/api/models").json()
+
+    assert body["default"] == DEFAULT_MODEL
+    assert body["prices_available"] is True
+    assert body["price_error"] is None
+
+    row = next(m for m in body["models"] if m["id"] == DEFAULT_MODEL)
+    assert row == {"id": DEFAULT_MODEL, "label": "Gemini 3.1 Pro",
+                   "tier": "Frontier", "verified": True,
+                   "input_per_mtok": 2.0, "output_per_mtok": 12.0}
+
+
+def test_models_endpoint_drops_curated_ids_the_catalogue_did_not_price(
+        tmp_path, stub_prices):
+    stub_prices({DEFAULT_MODEL: catalog.Price(2.0, 12.0)})
+    body = _client(tmp_path).get("/api/models").json()
+
+    assert [m["id"] for m in body["models"]] == [DEFAULT_MODEL]
+
+
+def test_models_endpoint_still_lists_everything_when_the_fetch_failed(
+        tmp_path, stub_prices):
+    """Prices are unavailable, but the ids are known statically and conversion
+    still works, so the dropdown must still be usable."""
+    stub_prices({}, error="could not reach OpenRouter's model catalogue: boom")
+    body = _client(tmp_path).get("/api/models").json()
+
+    assert body["prices_available"] is False
+    assert "boom" in body["price_error"]
+    assert len(body["models"]) == len(catalog.CURATED)
+    assert all(m["input_per_mtok"] is None for m in body["models"])
+    assert all(m["output_per_mtok"] is None for m in body["models"])
+
+
+def test_models_endpoint_preserves_the_curated_order(tmp_path, stub_prices):
+    stub_prices({}, error="offline")
+    body = _client(tmp_path).get("/api/models").json()
+
+    assert [m["id"] for m in body["models"]] == [m.id for m in catalog.CURATED]
+
+
+def test_models_endpoint_reports_the_resolved_provider(tmp_path, monkeypatch,
+                                                       stub_prices):
+    stub_prices({})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+
+    app = create_app(tmp_path / "jobs", build_interpreter=StubInterpreter,
+                     provider="anthropic")
+    body = TestClient(app).get("/api/models").json()
+
+    assert body["provider"] == "anthropic"
+
+
+def test_models_endpoint_needs_no_api_key(tmp_path, monkeypatch, stub_prices):
+    stub_prices({DEFAULT_MODEL: catalog.Price(2.0, 12.0)})
+    for name in ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+    resp = _client(tmp_path).get("/api/models")
+    assert resp.status_code == 200
+    assert resp.json()["provider"] == "openrouter"

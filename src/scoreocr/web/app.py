@@ -39,7 +39,8 @@ def app_from_env() -> FastAPI:
     return create_app(Path(os.environ.get("SCOREOCR_JOBS_ROOT", "data/jobs")))
 
 
-def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter) -> FastAPI:
+def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter,
+               provider: str | None = None) -> FastAPI:
     app = FastAPI(title="scoreocr")
     store = BatchStore(Path(jobs_root))
     broker = EventBroker()
@@ -66,6 +67,35 @@ def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter) ->
         m = store.create(self_check=body.self_check, meta_overrides=meta,
                          model=body.model)
         return {"batch_id": m.batch_id}
+
+    @app.get("/api/models")
+    def models():
+        # Imported here rather than at module scope: scoreocr.web must not pull
+        # in scoreocr.cli on import, same reason _default_build_interpreter
+        # defers its own import.
+        from scoreocr import catalog
+        from scoreocr.cli import resolve_provider
+
+        prices, error = catalog.cached_prices()
+        try:
+            resolved = resolve_provider(provider)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+        # A curated id the catalogue did not price is dropped -- a wrong id is a
+        # 404 at the first inference call, so a model we cannot price is one we
+        # must not offer. When the whole fetch failed, nothing is priced and
+        # that rule would empty the list, so the full list goes out with null
+        # prices instead and the UI shows dashes.
+        rows = [_model_row(m, prices.get(m.id)) for m in catalog.CURATED
+                if error is not None or m.id in prices]
+        return {
+            "provider": resolved,
+            "default": catalog.DEFAULT_MODEL,
+            "prices_available": error is None,
+            "price_error": error,
+            "models": rows,
+        }
 
     @app.post("/api/batches/{bid}/photos")
     async def add_photos(bid: str, files: list[UploadFile]):
@@ -247,3 +277,14 @@ def _require(store: BatchStore, bid: str):
         return store.load(bid)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"unknown batch {bid}")
+
+
+def _model_row(model, price) -> dict:
+    return {
+        "id": model.id,
+        "label": model.label,
+        "tier": model.tier,
+        "verified": model.verified,
+        "input_per_mtok": price.input_per_mtok if price else None,
+        "output_per_mtok": price.output_per_mtok if price else None,
+    }
