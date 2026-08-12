@@ -172,9 +172,11 @@ per-image, reasoning-token, and long-context override prices are not folded in.
 On the CLI, model ids must match OpenRouter's catalogue exactly; a near-miss is
 a 404 at the first call, not a warning. Check one with
 `curl -s https://openrouter.ai/api/v1/models | grep <id>` before committing it
-to a config. The web app's dropdown cannot hit this — an id absent from the
-catalogue is never offered, and a model outside the curated list is rejected
-with a 400 before anything is uploaded.
+to a config. The web app's dropdown mostly avoids this: when prices are
+available, an id absent from the catalogue is never offered. When the fetch
+failed, the full curated list goes out with null prices instead (see above),
+so a withdrawn id can still be selected there — either way, a model outside
+the curated list is rejected with a 400 before anything is uploaded.
 
 Requests are sent with `provider.require_parameters`, so OpenRouter only routes
 to endpoints that actually honour the JSON schema and tool definitions — a model
