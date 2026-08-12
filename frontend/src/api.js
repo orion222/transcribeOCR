@@ -4,11 +4,18 @@ async function json(res) {
   return res.json();
 }
 
-export async function createBatch({ selfCheck, meta }) {
+export async function getModels() {
+  return json(await fetch("/api/models"));
+}
+
+export async function createBatch({ selfCheck, meta, model }) {
   return json(await fetch("/api/batches", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ self_check: !!selfCheck, meta: meta || {} }),
+    // null, not omitted: the server reads null as "you decide" and falls back
+    // to its own --model / SCOREOCR_MODEL / default chain.
+    body: JSON.stringify({ self_check: !!selfCheck, meta: meta || {},
+                           model: model || null }),
   }));
 }
 
