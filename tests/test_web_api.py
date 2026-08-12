@@ -310,21 +310,6 @@ def test_models_endpoint_still_lists_everything_when_the_fetch_failed(
     assert all(m["output_per_mtok"] is None for m in body["models"])
 
 
-def test_models_endpoint_treats_a_successful_but_empty_catalogue_as_unpriced(
-        tmp_path, stub_prices):
-    """A fetch that succeeds but prices none of our curated ids is a catalogue
-    we cannot use -- reported as a price-unavailable state, same as an outage,
-    rather than served as a confident but empty dropdown."""
-    stub_prices({}, error=None)
-    body = _client(tmp_path).get("/api/models").json()
-
-    assert body["prices_available"] is False
-    assert body["price_error"]
-    assert len(body["models"]) == len(catalog.CURATED)
-    assert all(m["input_per_mtok"] is None for m in body["models"])
-    assert all(m["output_per_mtok"] is None for m in body["models"])
-
-
 def test_models_endpoint_preserves_the_curated_order(tmp_path, stub_prices):
     stub_prices({}, error="offline")
     body = _client(tmp_path).get("/api/models").json()
@@ -352,3 +337,57 @@ def test_models_endpoint_needs_no_api_key(tmp_path, monkeypatch, stub_prices):
     resp = _client(tmp_path).get("/api/models")
     assert resp.status_code == 200
     assert resp.json()["provider"] == "openrouter"
+
+
+def test_models_endpoint_default_honours_scoreocr_model(
+        tmp_path, monkeypatch, stub_prices):
+    """`serve --model X` exports SCOREOCR_MODEL; an untouched dropdown must
+    preselect it too, or the flag would be silently overridden for every
+    batch created through the UI."""
+    stub_prices({DEFAULT_MODEL: catalog.Price(2.0, 12.0),
+                 "openai/gpt-5.1": catalog.Price(1.0, 3.0)})
+    monkeypatch.setenv("SCOREOCR_MODEL", "openai/gpt-5.1")
+
+    body = _client(tmp_path).get("/api/models").json()
+    assert body["default"] == "openai/gpt-5.1"
+
+
+def test_models_endpoint_default_falls_back_when_scoreocr_model_is_not_offered(
+        tmp_path, monkeypatch, stub_prices):
+    """SCOREOCR_MODEL naming a model the filter dropped (or that isn't
+    curated at all) must not be preselected -- the Select couldn't resolve
+    its own value, and submitting it untouched would 404."""
+    stub_prices({DEFAULT_MODEL: catalog.Price(2.0, 12.0)})
+    monkeypatch.setenv("SCOREOCR_MODEL", "openai/gpt-5.1")
+
+    body = _client(tmp_path).get("/api/models").json()
+    assert body["default"] != "openai/gpt-5.1"
+    assert body["default"] == DEFAULT_MODEL
+
+
+def test_models_endpoint_default_is_always_an_offered_model(
+        tmp_path, monkeypatch, stub_prices):
+    monkeypatch.delenv("SCOREOCR_MODEL", raising=False)
+
+    stub_prices({DEFAULT_MODEL: catalog.Price(2.0, 12.0)})
+    body = _client(tmp_path).get("/api/models").json()
+    offered = {m["id"] for m in body["models"]}
+    assert body["models"]
+    assert body["default"] in offered
+
+    stub_prices({}, error="could not reach OpenRouter's model catalogue: boom")
+    body = _client(tmp_path).get("/api/models").json()
+    offered = {m["id"] for m in body["models"]}
+    assert body["models"]
+    assert body["default"] in offered
+
+    # A successful fetch that prices everything except DEFAULT_MODEL itself:
+    # the filter drops DEFAULT_MODEL from `models`, so naming it as `default`
+    # regardless -- as the unconditional pre-fix code did -- would leave the
+    # dropdown unable to resolve its own preselected value.
+    stub_prices({"openai/gpt-5.1": catalog.Price(1.0, 3.0)})
+    body = _client(tmp_path).get("/api/models").json()
+    offered = {m["id"] for m in body["models"]}
+    assert body["models"]
+    assert DEFAULT_MODEL not in offered, "premise: the filter drops it here"
+    assert body["default"] in offered

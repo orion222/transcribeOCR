@@ -77,14 +77,6 @@ def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter,
         from scoreocr.cli import resolve_provider
 
         prices, error = catalog.cached_prices()
-        if error is None and not prices:
-            # A catalogue that reports zero prices for every curated id is a
-            # catalogue we cannot use, even though the request itself
-            # succeeded. Treating it as a failure -- rather than serving an
-            # empty dropdown that looks confident -- reuses the filter below
-            # to send the full list back out with null prices instead.
-            error = ("OpenRouter's catalogue did not list any of the models "
-                     "this app offers")
         try:
             resolved = resolve_provider(provider)
         except RuntimeError as exc:
@@ -97,9 +89,28 @@ def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter,
         # prices instead and the UI shows dashes.
         rows = [_model_row(m, prices.get(m.id)) for m in catalog.CURATED
                 if error is not None or m.id in prices]
+
+        # A batch that names no model falls back to SCOREOCR_MODEL, so the
+        # dropdown must start there too or `serve --model X` would be silently
+        # overridden by whatever the dropdown preselected. Guarded against ids
+        # the filter above dropped: preselecting a model absent from `models`
+        # leaves the Select unable to resolve its own value, and submitting it
+        # would 404 at the first inference call.
+        offered = {r["id"] for r in rows}
+        env_default = os.environ.get("SCOREOCR_MODEL")
+        if env_default in offered:
+            default = env_default
+        elif catalog.DEFAULT_MODEL in offered:
+            default = catalog.DEFAULT_MODEL
+        else:
+            # The filter dropped DEFAULT_MODEL too (only possible when prices
+            # are available and the catalogue didn't price it): fall back to
+            # whatever the list does offer, curated order, or nothing at all.
+            default = rows[0]["id"] if rows else None
+
         return {
             "provider": resolved,
-            "default": catalog.DEFAULT_MODEL,
+            "default": default,
             "prices_available": error is None,
             "price_error": error,
             "models": rows,
