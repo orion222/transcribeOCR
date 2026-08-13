@@ -1,6 +1,7 @@
 .omc/
 .superpowers/
 .venv/
+.vscode/
 __pycache__/
 *.egg-info/
 data/
@@ -8,3 +9,6 @@ data/
 .env
 frontend/node_modules/
 frontend/dist/
+.idea/
+node_modules/
+package-lock.json
