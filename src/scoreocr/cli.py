@@ -70,6 +70,36 @@ def _build_openrouter(model: str | None, fast_model: str | None = None,
     return _tiers(OpenRouterClient(model=model), model, fast_model, effort)
 
 
+def _declared_provider(provider: str | None) -> tuple[str, bool]:
+    """(provider, was_explicit) before any missing-key fallback is applied."""
+    requested = provider or os.environ.get("SCOREOCR_PROVIDER")
+    return (requested or DEFAULT_PROVIDER).lower(), requested is not None
+
+
+def resolve_provider(provider: str | None = None) -> str:
+    """Which provider build_interpreter would use, without building anything.
+
+    The web app needs this to decide whether an OpenRouter-namespaced model
+    dropdown means anything, and it answers on a page load -- so unlike
+    build_interpreter it must not need an API key or construct a client.
+    """
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    declared, explicit = _declared_provider(provider)
+    if declared not in PROVIDERS:
+        raise RuntimeError(
+            f"unknown provider {declared!r}; expected one of {', '.join(PROVIDERS)}."
+        )
+    # Only fall back when openrouter was the default rather than a choice -- an
+    # explicit --provider openrouter should fail loudly instead.
+    if (declared == "openrouter" and not explicit
+            and not os.environ.get("OPENROUTER_API_KEY")
+            and os.environ.get("ANTHROPIC_API_KEY")):
+        return "anthropic"
+    return declared
+
+
 def build_interpreter(provider: str | None = None, model: str | None = None,
                       fast_model: str | None = None, effort: str | None = None):
     """Construct an Interpreter for the selected provider.
@@ -89,35 +119,32 @@ def build_interpreter(provider: str | None = None, model: str | None = None,
     # what is already set.
     load_dotenv()
 
-    requested = provider or os.environ.get("SCOREOCR_PROVIDER")
-    resolved = (requested or DEFAULT_PROVIDER).lower()
+    declared, _ = _declared_provider(provider)
+    resolved = resolve_provider(provider)
     model = model or os.environ.get("SCOREOCR_MODEL") or None
     fast_model = fast_model or os.environ.get("SCOREOCR_FAST_MODEL") or None
     effort = effort or os.environ.get("SCOREOCR_EFFORT") or None
-    if resolved not in PROVIDERS:
-        raise RuntimeError(
-            f"unknown provider {resolved!r}; expected one of {', '.join(PROVIDERS)}."
-        )
+    # resolve_provider already validated the provider and raised on an unknown
+    # one, so there is no second check here.
     if effort is not None and effort not in EFFORTS:
         raise RuntimeError(
             f"unknown effort {effort!r}; expected one of {', '.join(EFFORTS)}."
         )
 
+    if declared == "openrouter" and resolved == "anthropic":
+        # An OpenRouter-namespaced model id ("vendor/model") is meaningless
+        # to the Anthropic API, so drop it rather than pass it through.
+        carried = model if model and "/" not in model else None
+        carried_fast = fast_model if fast_model and "/" not in fast_model else None
+        print(
+            "warning: OPENROUTER_API_KEY is not set; falling back to the "
+            f"anthropic provider (model {carried or _default_anthropic_model()}). "
+            "Set OPENROUTER_API_KEY, or pass --provider anthropic to silence this.",
+            file=sys.stderr,
+        )
+        return _build_anthropic(carried, carried_fast, effort)
+
     if resolved == "openrouter" and not os.environ.get("OPENROUTER_API_KEY"):
-        # Only fall back when openrouter was the default rather than a choice —
-        # an explicit --provider openrouter should fail loudly instead.
-        if requested is None and os.environ.get("ANTHROPIC_API_KEY"):
-            # An OpenRouter-namespaced model id ("vendor/model") is meaningless
-            # to the Anthropic API, so drop it rather than pass it through.
-            carried = model if model and "/" not in model else None
-            carried_fast = fast_model if fast_model and "/" not in fast_model else None
-            print(
-                "warning: OPENROUTER_API_KEY is not set; falling back to the "
-                f"anthropic provider (model {carried or _default_anthropic_model()}). "
-                "Set OPENROUTER_API_KEY, or pass --provider anthropic to silence this.",
-                file=sys.stderr,
-            )
-            return _build_anthropic(carried, carried_fast, effort)
         raise RuntimeError(
             "OPENROUTER_API_KEY is not set. Copy .env.example to .env and add "
             "your key, export OPENROUTER_API_KEY in your shell, or pass "
@@ -214,10 +241,22 @@ def _serve(args) -> int:
 
     from scoreocr.web.app import create_app
 
+    if args.model:
+        os.environ["SCOREOCR_MODEL"] = args.model
+
     app = create_app(
         args.jobs_root,
-        build_interpreter=partial(build_interpreter, args.provider, args.model,
-                                  args.fast_model, args.effort),
+        # The partial pins the provider and the two escalation dials; only the
+        # model arrives per batch, positionally, and build_interpreter falls back
+        # to SCOREOCR_MODEL when it is None. Keeping --fast-model / --effort
+        # pinned here is what stops a dropdown choice from silently discarding
+        # the operator's cost strategy: the batch's model becomes the escalation
+        # tier, and the first pass still uses --fast-model when one is set.
+        build_interpreter=partial(build_interpreter, args.provider,
+                                  fast_model=args.fast_model, effort=args.effort),
+        # /api/models needs the flag too: without --reload it never reaches the
+        # environment, so resolve_provider could not otherwise see it.
+        provider=args.provider,
     )
     uvicorn.run(app, host=args.host, port=args.port)
     return 0

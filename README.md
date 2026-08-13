@@ -52,7 +52,7 @@ images/PDF
    above/below the system so ledger lines survive the crop.
 
 4. **interpret** — The vision step (see [Providers](#providers) for how the
-   model is chosen; default `anthropic/claude-opus-4.5` via OpenRouter). One
+   model is chosen; default `google/gemini-3.1-pro-preview` via OpenRouter). One
    score-metadata call per score (key, time signature, title), then a
    **two-tier read** of the music, because output tokens dominate this
    pipeline's cost and most measures are easy:
@@ -136,7 +136,7 @@ any vision model worth pointing at this pipeline.
 
 | Provider | Key | Default model |
 | --- | --- | --- |
-| `openrouter` (default) | `OPENROUTER_API_KEY` | `anthropic/claude-opus-4.5` |
+| `openrouter` (default) | `OPENROUTER_API_KEY` | `google/gemini-3.1-pro-preview` |
 | `anthropic` | `ANTHROPIC_API_KEY` | `claude-opus-4-8` |
 
 Both `run` and `serve` take `--provider`, `--model`, `--fast-model`, and
@@ -146,7 +146,7 @@ over them. Point it at any OpenRouter model that supports vision, tool
 calling, and structured outputs:
 
 ```bash
-score-transcribe run page.png --model google/gemini-3-pro-preview
+score-transcribe run page.png --model anthropic/claude-opus-4.5
 score-transcribe run page.png --provider anthropic          # Anthropic API directly
 
 # Cheap first pass, strong model only for the measures that need it:
@@ -154,6 +154,29 @@ score-transcribe run page.png \
   --fast-model anthropic/claude-sonnet-4.5 \
   --model anthropic/claude-opus-4.5
 ```
+
+In the web app the model is chosen per batch from a dropdown on the upload
+screen, which lists a curated set of models alongside their input and output
+prices per million tokens, read live from OpenRouter's public catalogue. The
+list lives in `src/scoreocr/catalog.py`; `--model` (or `SCOREOCR_MODEL`) sets
+the default a batch gets when it names no model of its own. Only `--provider
+openrouter` servers show the dropdown — the ids are OpenRouter-namespaced and
+mean nothing to the Anthropic API.
+
+Prices come from the catalogue rather than from source, because hand-recorded
+prices drift and a stale number shown as a current one is worse than no number.
+When the catalogue is unreachable the dropdown still works and the prices show
+as `—`. Only the prompt and completion prices are shown; the catalogue's
+per-image, reasoning-token, and long-context override prices are not folded in.
+
+On the CLI, model ids must match OpenRouter's catalogue exactly; a near-miss is
+a 404 at the first call, not a warning. Check one with
+`curl -s https://openrouter.ai/api/v1/models | grep <id>` before committing it
+to a config. The web app's dropdown mostly avoids this: when prices are
+available, an id absent from the catalogue is never offered. When the fetch
+failed, the full curated list goes out with null prices instead (see above),
+so a withdrawn id can still be selected there — either way, a model outside
+the curated list is rejected with a 400 before anything is uploaded.
 
 Requests are sent with `provider.require_parameters`, so OpenRouter only routes
 to endpoints that actually honour the JSON schema and tool definitions — a model

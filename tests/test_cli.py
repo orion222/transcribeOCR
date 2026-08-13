@@ -19,7 +19,7 @@ def stub_ir(number: int, confidence: float = 0.9) -> MeasureIR:
 
 
 class StubInterpreter(Interpreter):
-    def __init__(self):
+    def __init__(self, model=None):
         super().__init__(client=None)
 
     def read_score_meta(self, page_image):
@@ -107,14 +107,14 @@ def test_defaults_to_openrouter(clean_env, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
     interpreter = cli.build_interpreter()
     assert isinstance(interpreter.client, OpenRouterClient)
-    assert interpreter.model == "anthropic/claude-opus-4.5"
+    assert interpreter.model == "google/gemini-3.1-pro-preview"
 
 
 def test_model_override_reaches_both_client_and_interpreter(clean_env, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
-    interpreter = cli.build_interpreter(model="google/gemini-3-pro")
-    assert interpreter.model == "google/gemini-3-pro"
-    assert interpreter.client.model == "google/gemini-3-pro"
+    interpreter = cli.build_interpreter(model="google/gemini-3.1-pro-preview")
+    assert interpreter.model == "google/gemini-3.1-pro-preview"
+    assert interpreter.client.model == "google/gemini-3.1-pro-preview"
 
 
 def test_env_selects_provider_and_model(clean_env, monkeypatch):
@@ -141,7 +141,7 @@ def test_falls_back_to_anthropic_when_openrouter_key_missing(clean_env, monkeypa
 def test_fallback_drops_an_openrouter_namespaced_model(clean_env, monkeypatch):
     """"vendor/model" ids mean nothing to the Anthropic API."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
-    monkeypatch.setenv("SCOREOCR_MODEL", "google/gemini-3-pro")
+    monkeypatch.setenv("SCOREOCR_MODEL", "google/gemini-3.1-pro-preview")
     assert cli.build_interpreter().model == cli._default_anthropic_model()
 
 
@@ -151,9 +151,10 @@ def test_fallback_keeps_a_bare_model_id(clean_env, monkeypatch):
 
 
 def test_explicit_anthropic_rejects_an_openrouter_namespaced_model(clean_env, monkeypatch):
-    """.env.example suggests SCOREOCR_MODEL=anthropic/claude-opus-4.5; combined
-    with --provider anthropic that id would 404, so fail with a clear message
-    instead of silently rewriting the model the user named."""
+    """An OpenRouter id under the `anthropic/` namespace looks like it should
+    work with --provider anthropic, but the Anthropic API would 404 on it. Fail
+    with a clear message instead of silently rewriting the model the user
+    named."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     monkeypatch.setenv("SCOREOCR_MODEL", "anthropic/claude-opus-4.5")
     with pytest.raises(RuntimeError, match="looks like an OpenRouter id"):
@@ -177,6 +178,43 @@ def test_unknown_provider_is_rejected(clean_env, monkeypatch):
         cli.build_interpreter()
 
 
+def test_resolve_provider_defaults_to_openrouter(clean_env, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    assert cli.resolve_provider() == "openrouter"
+
+
+def test_resolve_provider_needs_no_keys_at_all(clean_env):
+    """/api/models answers on a page load, so it cannot require credentials."""
+    assert cli.resolve_provider() == "openrouter"
+
+
+def test_resolve_provider_reads_the_env(clean_env, monkeypatch):
+    monkeypatch.setenv("SCOREOCR_PROVIDER", "anthropic")
+    assert cli.resolve_provider() == "anthropic"
+
+
+def test_resolve_provider_flag_beats_env(clean_env, monkeypatch):
+    monkeypatch.setenv("SCOREOCR_PROVIDER", "anthropic")
+    assert cli.resolve_provider("openrouter") == "openrouter"
+
+
+def test_resolve_provider_reports_the_missing_key_fallback(clean_env, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    assert cli.resolve_provider() == "anthropic"
+
+
+def test_resolve_provider_ignores_the_fallback_when_openrouter_was_explicit(
+        clean_env, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    assert cli.resolve_provider("openrouter") == "openrouter"
+
+
+def test_resolve_provider_rejects_an_unknown_provider(clean_env, monkeypatch):
+    monkeypatch.setenv("SCOREOCR_PROVIDER", "hotdog")
+    with pytest.raises(RuntimeError, match="unknown provider 'hotdog'"):
+        cli.resolve_provider()
+
+
 def test_serve_reload_passes_an_import_string_and_exports_config(tmp_path, monkeypatch):
     """Reload spawns a child that re-imports the app, so it cannot take an
     instance, and the CLI's arguments have to reach it as environment."""
@@ -189,7 +227,7 @@ def test_serve_reload_passes_an_import_string_and_exports_config(tmp_path, monke
 
     cli.main([
         "serve", "--reload", "--jobs-root", str(tmp_path / "jobs"),
-        "--model", "google/gemini-3-pro-preview",
+        "--model", "google/gemini-3.1-pro-preview",
     ])
 
     assert seen["app"] == "scoreocr.web.app:app_from_env"
@@ -197,7 +235,7 @@ def test_serve_reload_passes_an_import_string_and_exports_config(tmp_path, monke
     # Watching the cwd would rebuild on every file a running job writes.
     assert seen["reload_dirs"] == [str(Path(cli.__file__).resolve().parent)]
     assert os.environ["SCOREOCR_JOBS_ROOT"] == str(tmp_path / "jobs")
-    assert os.environ["SCOREOCR_MODEL"] == "google/gemini-3-pro-preview"
+    assert os.environ["SCOREOCR_MODEL"] == "google/gemini-3.1-pro-preview"
 
 
 def test_serve_without_reload_passes_the_app_instance(tmp_path, monkeypatch):
@@ -213,6 +251,41 @@ def test_serve_without_reload_passes_the_app_instance(tmp_path, monkeypatch):
 
     assert isinstance(seen["app"], FastAPI)
     assert "reload" not in seen
+
+
+def test_serve_without_reload_exports_scoreocr_model(tmp_path, monkeypatch):
+    """/api/models' default now reads SCOREOCR_MODEL (see app.py), so
+    `serve --model X` must still export it even without --reload, or the
+    dropdown's preselection would silently diverge from what --model asked
+    for."""
+    import uvicorn
+
+    from scoreocr.web import app as app_module
+
+    monkeypatch.setattr(uvicorn, "run",
+                        lambda app, **kw: None)
+    monkeypatch.setattr(cli, "build_interpreter", lambda *a: StubInterpreter())
+    # setenv/delenv (rather than the bare os.environ write _serve itself does)
+    # so monkeypatch restores whatever was there before this test regardless
+    # of what _serve writes -- otherwise this leaks into later tests.
+    monkeypatch.delenv("SCOREOCR_MODEL", raising=False)
+
+    seen_create_app = {}
+    real_create_app = app_module.create_app
+
+    def spy_create_app(*args, **kwargs):
+        seen_create_app.update(kwargs)
+        return real_create_app(*args, **kwargs)
+
+    monkeypatch.setattr(app_module, "create_app", spy_create_app)
+
+    cli.main([
+        "serve", "--jobs-root", str(tmp_path / "jobs"),
+        "--model", "google/gemini-3.1-pro-preview",
+    ])
+
+    assert os.environ["SCOREOCR_MODEL"] == "google/gemini-3.1-pro-preview"
+    assert "provider" in seen_create_app
 
 
 def test_provider_flags_are_parsed_and_forwarded(tmp_path, synthetic_page, monkeypatch):

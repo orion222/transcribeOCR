@@ -16,10 +16,10 @@ export default function App() {
 
   useEffect(() => () => { if (esRef.current) esRef.current.close(); }, []);
 
-  const onConvert = async ({ files, selfCheck, meta }) => {
+  const onConvert = async ({ files, selfCheck, meta, model }) => {
     setError(null);
     try {
-      const { batch_id } = await createBatch({ selfCheck, meta });
+      const { batch_id } = await createBatch({ selfCheck, meta, model });
       const { photos } = await uploadPhotos(batch_id, files);
       setBatchId(batch_id);
       setState(initialState(photos));

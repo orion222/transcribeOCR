@@ -18,11 +18,12 @@ from scoreocr.web.runner import run_batch
 class CreateBatchBody(BaseModel):
     self_check: bool = False
     meta: dict = {}
+    model: str | None = None
 
 
-def _default_build_interpreter():
+def _default_build_interpreter(model: str | None = None):
     from scoreocr.cli import build_interpreter
-    return build_interpreter()
+    return build_interpreter(model=model)
 
 
 def app_from_env() -> FastAPI:
@@ -31,14 +32,15 @@ def app_from_env() -> FastAPI:
     Reloading re-imports the app in a fresh child process on every edit, so
     uvicorn needs an import string rather than the instance the CLI builds —
     which means the CLI's arguments have to reach the child as environment
-    instead. `SCOREOCR_JOBS_ROOT` carries the jobs root; provider and model need
-    nothing here, since the default `build_interpreter` already reads
-    `SCOREOCR_PROVIDER` / `SCOREOCR_MODEL`.
+    instead. `SCOREOCR_JOBS_ROOT` carries the jobs root; `SCOREOCR_PROVIDER` /
+    `SCOREOCR_MODEL` carry the provider and the server-level default model,
+    which a batch's own `model` overrides when it has one.
     """
     return create_app(Path(os.environ.get("SCOREOCR_JOBS_ROOT", "data/jobs")))
 
 
-def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter) -> FastAPI:
+def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter,
+               provider: str | None = None) -> FastAPI:
     app = FastAPI(title="scoreocr")
     store = BatchStore(Path(jobs_root))
     broker = EventBroker()
@@ -50,9 +52,69 @@ def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter) ->
 
     @app.post("/api/batches")
     def create_batch(body: CreateBatchBody):
+        from scoreocr.catalog import CURATED_IDS
+
+        if body.model is not None and body.model not in CURATED_IDS:
+            # Model ids must match OpenRouter's catalogue exactly; a near-miss
+            # is a 404 at the first inference call, well after the user has
+            # uploaded pages and started waiting.
+            raise HTTPException(
+                status_code=400,
+                detail=(f"unknown model {body.model!r}; expected one of "
+                        + ", ".join(sorted(CURATED_IDS))),
+            )
         meta = {k: v for k, v in body.meta.items() if v not in (None, "")}
-        m = store.create(self_check=body.self_check, meta_overrides=meta)
+        m = store.create(self_check=body.self_check, meta_overrides=meta,
+                         model=body.model)
         return {"batch_id": m.batch_id}
+
+    @app.get("/api/models")
+    def models():
+        # Imported here rather than at module scope: scoreocr.web must not pull
+        # in scoreocr.cli on import, same reason _default_build_interpreter
+        # defers its own import.
+        from scoreocr import catalog
+        from scoreocr.cli import resolve_provider
+
+        prices, error = catalog.cached_prices()
+        try:
+            resolved = resolve_provider(provider)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+        # A curated id the catalogue did not price is dropped -- a wrong id is a
+        # 404 at the first inference call, so a model we cannot price is one we
+        # must not offer. When the whole fetch failed, nothing is priced and
+        # that rule would empty the list, so the full list goes out with null
+        # prices instead and the UI shows dashes.
+        rows = [_model_row(m, prices.get(m.id)) for m in catalog.CURATED
+                if error is not None or m.id in prices]
+
+        # A batch that names no model falls back to SCOREOCR_MODEL, so the
+        # dropdown must start there too or `serve --model X` would be silently
+        # overridden by whatever the dropdown preselected. Guarded against ids
+        # the filter above dropped: preselecting a model absent from `models`
+        # leaves the Select unable to resolve its own value, and submitting it
+        # would 404 at the first inference call.
+        offered = {r["id"] for r in rows}
+        env_default = os.environ.get("SCOREOCR_MODEL")
+        if env_default in offered:
+            default = env_default
+        elif catalog.DEFAULT_MODEL in offered:
+            default = catalog.DEFAULT_MODEL
+        else:
+            # The filter dropped DEFAULT_MODEL too (only possible when prices
+            # are available and the catalogue didn't price it): fall back to
+            # whatever the list does offer, curated order, or nothing at all.
+            default = rows[0]["id"] if rows else None
+
+        return {
+            "provider": resolved,
+            "default": default,
+            "prices_available": error is None,
+            "price_error": error,
+            "models": rows,
+        }
 
     @app.post("/api/batches/{bid}/photos")
     async def add_photos(bid: str, files: list[UploadFile]):
@@ -157,7 +219,7 @@ def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter) ->
 
         def _work():
             from scoreocr.web.runner import process_photo
-            interpreter = build_interpreter()
+            interpreter = build_interpreter(store.load(bid).model)
             process_photo(store, broker, bid, pid, interpreter)
 
             def _finalize(m):
@@ -234,3 +296,14 @@ def _require(store: BatchStore, bid: str):
         return store.load(bid)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"unknown batch {bid}")
+
+
+def _model_row(model, price) -> dict:
+    return {
+        "id": model.id,
+        "label": model.label,
+        "tier": model.tier,
+        "verified": model.verified,
+        "input_per_mtok": price.input_per_mtok if price else None,
+        "output_per_mtok": price.output_per_mtok if price else None,
+    }
