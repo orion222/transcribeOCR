@@ -32,7 +32,7 @@ Global thresholding can erase narrow staff lines. Only after rejection, smooth a
 
 On 50 synthetic pages per quality at seed 900, geometry failures dropped from 50 to zero for both moderate and severe inputs. Clean and mild detection F1 stayed unchanged. These checks cover blur, noise and compression. A plausible but wrong first pass can still slip through.
 
-## 6. Inspect real pages · Local score audit
+## 6. Inspect real pages · [PR #19](https://github.com/orion222/transcribeOCR/pull/19)
 
 Synthetic ellipses cannot tell us which marks on a real score become false positives. The [local audit workflow](../README.md#review-real-scans) preserves source images, masks, geometry and observations in a fresh report directory. It never sends a page to a provider. A failed page remains visible with a reason.
 
