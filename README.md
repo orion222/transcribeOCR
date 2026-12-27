@@ -283,6 +283,26 @@ For a job at `data/jobs/<job-id>/`:
 | `pages/<page>/transcription/mNNN.json` | Per-measure interpreted IR. |
 | `job.json` | Job status, token usage, and (on failure) the error. |
 
+## Experimental local pitch diagnostic
+
+After geometry completes, run this offline probe on one page directory.
+
+```bash
+python -m scoreocr.pitch_probe data/jobs/<job-id>/pages/p01 --upper treble --lower bass > heads.json
+```
+
+The probe reads source.png and geometry.json without changing the job. By
+default OpenCV looks for isolated filled heads. Supply `--mask heads.png`
+to use a source-aligned, same-size grayscale uint8 probability PNG instead
+(255 means head, threshold 128). JSON centers and half-open boxes use source
+pixels from the top left. Position counts half-spaces up from the bottom
+line. Confidence measures bounding-box occupancy, an uncalibrated shape
+heuristic. Each optional clef flag assumes one clef across the whole page.
+Omit it to leave that staff's pitch null. Labels give diatonic letters and
+octaves only. The probe skips ledger positions and can miss hollow or merged
+heads and mistake other symbols for notes. It cannot infer clef changes,
+accidentals, key, or rhythm and never updates the transcription.
+
 ## Web app
 
 A browser front end lets you drag-and-drop a batch of page photos, watch

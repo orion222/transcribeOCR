@@ -1,0 +1,113 @@
+"""Offline, read-only notehead observations in original page coordinates."""
+
+import argparse
+from bisect import bisect_right
+from pathlib import Path
+
+import cv2
+import numpy as np
+from pydantic import BaseModel
+
+from scoreocr.models import PageGeometry
+
+
+class Head(BaseModel):
+    measure: int
+    staff: str
+    center: tuple[float, float]
+    box: tuple[int, int, int, int]
+    position: int
+    pitch: str | None
+    confidence: float
+
+
+class Report(BaseModel):
+    page: str
+    detector: str
+    clefs: dict[str, str | None]
+    heads: list[Head]
+
+
+def diatonic(position: int, clef: str | None) -> str | None:
+    if clef is None:
+        return None
+    # Bottom lines are E4 and G2. C starts each new octave.
+    base = {"treble": 4 * 7 + 2, "bass": 2 * 7 + 4}[clef]
+    octave, letter = divmod(base + position, 7)
+    return f"{'CDEFGAB'[letter]}{octave}"
+
+
+def _components(region, spacing, use_mask):
+    if use_mask:
+        binary = cv2.threshold(region, 127, 255, cv2.THRESH_BINARY)[1]
+    else:
+        binary = cv2.threshold(region, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
+        # A head-sized opening removes thin lines and stems without cutting
+        # through a head centered on a staff line.
+        size = (2 * round(0.35 * spacing) + 1, 2 * round(0.25 * spacing) + 1)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, size)
+        binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
+    _, _, stats, centers = cv2.connectedComponentsWithStats(binary)
+    for (x, y, w, h, area), center in zip(stats[1:], centers[1:]):
+        if not (0.8 <= w / spacing <= 1.65 and 0.55 <= h / spacing <= 1.25):
+            continue
+        fill = area / (w * h)
+        if fill >= 0.55 and 1 <= w / h <= 2:
+            yield center, (x, y, x + w, y + h), fill
+
+
+def probe(directory: Path, upper=None, lower=None, mask: Path | None = None) -> Report:
+    geo = PageGeometry.model_validate_json((directory / "geometry.json").read_text())
+    image = cv2.imread(str(directory / "source.png"), cv2.IMREAD_GRAYSCALE)
+    if image is None or image.shape != (geo.height, geo.width):
+        raise ValueError("source.png must match geometry dimensions")
+    if mask is not None:
+        candidate = cv2.imread(str(mask), cv2.IMREAD_UNCHANGED)
+        if (candidate is None or candidate.shape != image.shape or candidate.dtype != np.uint8
+                or mask.suffix.lower() != ".png"):
+            raise ValueError("mask must be a source-sized grayscale uint8 PNG")
+        image = candidate
+
+    clefs = {"upper": upper, "lower": lower}
+    heads = []
+    for system in geo.systems:
+        for name, staff in zip(clefs, system.staves, strict=True):
+            spacing = (staff.bottom - staff.top) / 4
+            if spacing <= 0 or len(staff.line_ys) != 5:
+                raise ValueError("expected five descending staff lines")
+            top = max(0, staff.top - round(2 * spacing))
+            region = image[top:staff.bottom + round(2 * spacing)]
+            for (cx, cy), (x0, y0, x1, y1), fill in _components(region, spacing, mask is not None):
+                index = bisect_right(system.barline_xs, cx) - 1
+                if not 0 <= index < len(system.measure_numbers):
+                    continue
+                cy += top
+                steps = 2 * (staff.bottom - cy) / spacing
+                position = round(steps)
+                if not -1 <= position <= 9 or abs(steps - position) > 0.35:
+                    continue
+                heads.append(Head(
+                    measure=system.measure_numbers[index], staff=name, center=(cx, cy),
+                    box=(x0, top + y0, x1, top + y1), position=position,
+                    pitch=diatonic(position, clefs[name]), confidence=fill,
+                ))
+    heads.sort(key=lambda head: (head.measure, head.center))
+    return Report(page=geo.page, detector="mask" if mask else "opencv", clefs=clefs, heads=heads)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--upper", choices=("treble", "bass"))
+    parser.add_argument("--lower", choices=("treble", "bass"))
+    parser.add_argument("--mask", type=Path)
+    args = parser.parse_args()
+    try:
+        report = probe(**vars(args))
+    except (OSError, ValueError, cv2.error) as exc:
+        parser.error(str(exc))
+    print(report.model_dump_json(indent=2))
+
+
+if __name__ == "__main__":
+    main()
