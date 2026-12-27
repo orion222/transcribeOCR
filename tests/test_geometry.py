@@ -2,9 +2,9 @@ import pytest
 from PIL import Image
 
 from scoreocr.stages.geometry import (
-    GeometryConfidenceError, detect_page_geometry,
+    GeometryConfidenceError,
+    detect_page_geometry,
 )
-
 from tests.conftest import LEDGER_REACH
 
 
@@ -103,3 +103,59 @@ def test_blank_page_raises(tmp_path):
     Image.new("L", (1200, 800), color=255).save(blank)
     with pytest.raises(GeometryConfidenceError):
         detect_page_geometry(blank, "p01")
+
+
+def _degraded_page(tmp_path, image, sigma, noise):
+    import cv2
+    import numpy as np
+
+    # Simulate thin printed strokes before scanning.
+    thin = cv2.dilate(np.asarray(image), np.ones((2, 1), np.uint8))
+    gray = cv2.GaussianBlur(thin, (0, 0), sigma)
+    noisy = gray + np.random.default_rng(123).normal(0, noise, gray.shape)
+    path = tmp_path / "scan.jpg"
+    assert cv2.imwrite(str(path), noisy.clip(0, 255).astype(np.uint8),
+                       [cv2.IMWRITE_JPEG_QUALITY, 30])
+    return path
+
+
+@pytest.mark.parametrize("sigma,noise", [(1.25, 14), (1.8, 22)])
+def test_degraded_page_keeps_staff_and_bar_positions(tmp_path, sigma, noise):
+    from tests.conftest import draw_page
+
+    page = draw_page(inter_staff_brackets=True, stacked_stems=True, ledger_notes=True)
+    path = _degraded_page(tmp_path, page, sigma, noise)
+    geo = detect_page_geometry(path, "scan")
+    assert len(geo.systems) == 2
+    for system, top in zip(geo.systems, (200, 500)):
+        assert system.barline_xs == pytest.approx([101, 351, 601, 851, 1101], abs=2)
+        for staff, start in zip(system.staves, (top, top + 120)):
+            assert staff.line_ys == pytest.approx([start + 12*i for i in range(5)], abs=2)
+
+
+def test_degraded_noise_is_not_a_score(tmp_path):
+    path = _degraded_page(tmp_path, Image.new("L", (960, 320), 255), 1.8, 22)
+    with pytest.raises(GeometryConfidenceError):
+        detect_page_geometry(path, "noise")
+
+
+@pytest.mark.parametrize("irregular", [True, False])
+def test_faint_lines_still_require_regular_spacing_and_barlines(tmp_path, irregular):
+    from PIL import ImageDraw
+
+    image = Image.new("L", (960, 320), 255)
+    draw = ImageDraw.Draw(image)
+    # Dark ink dominates Otsu, leaving the faint ruling for the recovery pass.
+    draw.rectangle((20, 10, 200, 40), fill=0)
+    for top in (60, 204):
+        for dy in (0, 12, 24, 36, 55 if irregular else 48):
+            draw.line((40, top + dy, 920, top + dy), fill=210)
+    if not irregular:
+        draw.line((40, 60, 40, 252), fill=0, width=3)
+    else:
+        for x in (40, 920):
+            draw.line((x, 60, x, 259), fill=0, width=3)
+    path = tmp_path / "ruled.png"
+    image.save(path)
+    with pytest.raises(GeometryConfidenceError, match="irregular spacing" if irregular else "barlines"):
+        detect_page_geometry(path, "ruled")

@@ -141,12 +141,41 @@ def detect_page_geometry(image_path: Path, page: str) -> PageGeometry:
     gray = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
     _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     dark = binary > 0
+    try:
+        return _detect(page, dark, dark, dark)
+    except GeometryConfidenceError:
+        # A page-wide Otsu threshold can keep the heavy bars and noteheads
+        # while dropping every thin, blurred staff line.
+        horizontal = _faint_lines(gray, horizontal=True)
+        vertical = _faint_lines(gray, horizontal=False)
+        return _detect(page, dark, horizontal, vertical, check_spacing=True)
+
+
+def _faint_lines(gray: np.ndarray, *, horizontal: bool) -> np.ndarray:
+    # Average along the stroke to suppress JPEG noise. Estimate the nearby
+    # paper brightness across it so a shadow doesn't become a solid ink band.
+    # Keep vertical smoothing short to avoid bridging aligned stems.
+    window = (31, 1) if horizontal else (1, 13)
+    smooth = cv2.blur(gray, window)
+    cross = (1, 31) if horizontal else (31, 1)
+    paper = cv2.dilate(smooth, cv2.getStructuringElement(cv2.MORPH_RECT, cross))
+    return cv2.subtract(paper, smooth) >= 24
+
+
+def _detect(page: str, dark: np.ndarray, horizontal: np.ndarray,
+            vertical: np.ndarray, *, check_spacing: bool = False) -> PageGeometry:
     height, width = dark.shape
 
-    line_ys = _run_centers(_line_mask(dark, ROW_LINE_FRACTION, horizontal=True))
+    line_ys = _run_centers(_line_mask(horizontal, ROW_LINE_FRACTION, horizontal=True))
     staves = _group_staves(line_ys)
     if len(staves) % 2 != 0:
         raise GeometryConfidenceError(f"{len(staves)} staves do not pair into grand staves")
+
+    if check_spacing:
+        for staff in staves:
+            gaps = np.diff(staff.line_ys)
+            if np.max(np.abs(gaps - np.median(gaps))) > 0.25 * np.median(gaps):
+                raise GeometryConfidenceError("irregular spacing in recovered staff")
 
     systems: list[SystemBox] = []
     next_measure = 1
@@ -161,7 +190,9 @@ def detect_page_geometry(image_path: Path, page: str) -> PageGeometry:
             raise GeometryConfidenceError("empty system band")
         left = int(np.argmax(col_fraction > 0.05))
         right = int(len(col_fraction) - np.argmax(col_fraction[::-1] > 0.05) - 1)
-        barline_xs = _run_centers(_line_mask(band, BARLINE_FRACTION, horizontal=False))
+        barline_xs = _run_centers(_line_mask(
+            vertical[top : bottom + 1, :], BARLINE_FRACTION, horizontal=False
+        ))
         if len(barline_xs) < 2:
             raise GeometryConfidenceError("no barlines found in system")
         n_measures = len(barline_xs) - 1
