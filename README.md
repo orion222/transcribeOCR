@@ -102,6 +102,23 @@ images/PDF
    the source crop. Discrepant measures are bounced back through interpret →
    assemble → render, up to 2 rounds. Remaining discrepancies are reported.
 
+## Experimental neural notehead mask
+
+After installation, run this offline CPU experiment on a dark-on-light page
+with roughly 10–12 pixels between staff lines.
+
+```bash
+python -m scoreocr.notehead_network page.png heads.png
+```
+
+Each invocation trains a small convolutional classifier from scratch with a
+fixed seed on synthetic filled ellipses and line clutter. It writes a new
+single-channel 8-bit PNG at the input dimensions. Brighter pixels mean higher
+predicted probability of belonging to a filled notehead. The scores are
+uncalibrated and untested on real scans. Hollow heads and other scales are
+outside this prototype's training distribution. It runs independently of
+transcription and never changes a job.
+
 ## Install
 
 Requires Python ≥ 3.11.
