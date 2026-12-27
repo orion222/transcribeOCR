@@ -45,7 +45,11 @@ images/PDF
    Measures are numbered absolutely and continuously across systems and pages.
    Writes `pages/<page>/geometry.json`. If the geometry is implausible
    (staff lines don't group into fives, no barlines found) it raises rather
-   than feeding garbage downstream.
+   than feeding garbage downstream. If the first pass rejects a page, geometry
+   retries once using directional smoothing and local contrast to recover faint
+   horizontal and vertical strokes. The retry still requires continuous runs,
+   regularly spaced five-line staves, paired systems and barlines. It never
+   redraws the source or changes the pixels used for transcription.
 
 3. **crop** — Cuts a system image and a per-measure image for each detected
    measure into `pages/<page>/crops/`. The vertical span includes a margin
