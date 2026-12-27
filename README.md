@@ -320,7 +320,13 @@ pixels from the top left. Position counts half-spaces up from the bottom
 line. Confidence measures bounding-box occupancy, an uncalibrated shape
 heuristic. Each optional clef flag assumes one clef across the whole page.
 Omit it to leave that staff's pitch null. Labels give diatonic letters and
-octaves only. The probe skips ledger positions and can miss hollow or merged
+octaves only. The probe searches through six ledger lines and the adjacent
+outer space. For extended pitches it checks each intervening line on the
+original scan, even when the head comes from a mask. Midpoints between
+neighboring staves divide the search regions. Cross-staff writing can be
+ambiguous and faint or broken ledger lines can be missed.
+
+The probe can miss hollow or merged
 heads and mistake other symbols for notes. It cannot infer clef changes,
 accidentals, key, or rhythm and never updates the transcription.
 

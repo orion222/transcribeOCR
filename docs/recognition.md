@@ -41,3 +41,24 @@ Compare the original with each detector. Disagreements show unmatched centers an
 Only mark a page reviewed after checking all filled heads against the source. Export the reviewed subset, keep the JSON beside the report and run the manifest benchmark. Independently label a held-out set before using these numbers for deployment decisions. Reviewing prefilled suggestions can bias the result toward the combined method.
 
 Keep reports and manifests private. Commit only code, synthetic fixtures and reproducible evaluation instructions. Document future changes here with the failure observed, the intervention, the comparison and remaining limits.
+
+## 7. Recover notes beyond the staff · Ledger-line pitch probe
+
+The original probe rejected centers more than half a space beyond either edge.
+That discarded even clearly printed notes before checking the scan. Search
+through six ledger lines and the space immediately beyond. Use the midpoint
+between neighboring staves for ownership, with padding for shape detection.
+For each required ledger level, check the original grayscale image for a
+near-continuous horizontal stroke about 1.6 staff spaces wide. A mask predicts
+the head only. Its pixels cannot supply evidence for a supporting line.
+
+Run `python -m pytest tests/test_pitch_probe.py` to exercise upper and lower
+extensions, octave changes, inter-staff ownership, missing lines, the maximum
+range and mask alignment. For a paired comparison run the same benchmark
+manifest on the parent and current revision. Pool counts across pages and
+check false positives as well as recovered notes. Synthetic clean fixtures
+alone cannot measure ledger recovery because their targets are on the staff.
+
+This affects local diagnostics and review overlays. The transcription pipeline
+still relies on its interpreter. Dense chords, cross-staff notation, clef
+changes and faint or interrupted ledger strokes remain limitations.
