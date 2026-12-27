@@ -42,7 +42,7 @@ Only mark a page reviewed after checking all filled heads against the source. Ex
 
 Keep reports and manifests private. Commit only code, synthetic fixtures and reproducible evaluation instructions. Document future changes here with the failure observed, the intervention, the comparison and remaining limits.
 
-## 7. Recover notes beyond the staff · Ledger-line pitch probe
+## 7. Recover notes beyond the staff · [PR #20](https://github.com/orion222/transcribeOCR/pull/20)
 
 The original probe rejected centers more than half a space beyond either edge.
 That discarded even clearly printed notes before checking the scan. Search
@@ -62,3 +62,8 @@ alone cannot measure ledger recovery because their targets are on the staff.
 This affects local diagnostics and review overlays. The transcription pipeline
 still relies on its interpreter. Dense chords, cross-staff notation, clef
 changes and faint or interrupted ledger strokes remain limitations.
+
+The first wider window changed Otsu’s threshold for the whole staff and lost
+previously visible heads in blurred fixtures. Two passes keep the old threshold
+in its original range. The seed 42 synthetic benchmark then reproduced the
+baseline OpenCV F1 at all four degradation levels.
