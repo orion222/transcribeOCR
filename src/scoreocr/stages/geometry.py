@@ -148,14 +148,17 @@ def detect_page_geometry(image_path: Path, page: str) -> PageGeometry:
         # while dropping every thin, blurred staff line.
         horizontal = _faint_lines(gray, horizontal=True)
         vertical = _faint_lines(gray, horizontal=False)
-        return _detect(page, dark, horizontal, vertical, check_spacing=True)
+        return _detect(page, dark, horizontal, vertical, recovery=True)
 
 
 def _faint_lines(gray: np.ndarray, *, horizontal: bool) -> np.ndarray:
     # Average along the stroke to suppress JPEG noise. Estimate the nearby
     # paper brightness across it so a shadow doesn't become a solid ink band.
     # Keep vertical smoothing short to avoid bridging aligned stems.
-    window = (31, 1) if horizontal else (1, 13)
+    # Limit smoothing on small scans so adjacent notes do not pull the
+    # recovered staff center away from its original row. Use an odd kernel.
+    span = min(45, max(15, (gray.shape[1] // 32) | 1))
+    window = (span, 1) if horizontal else (1, 13)
     smooth = cv2.blur(gray, window)
     cross = (1, 31) if horizontal else (31, 1)
     paper = cv2.dilate(smooth, cv2.getStructuringElement(cv2.MORPH_RECT, cross))
@@ -163,15 +166,22 @@ def _faint_lines(gray: np.ndarray, *, horizontal: bool) -> np.ndarray:
 
 
 def _detect(page: str, dark: np.ndarray, horizontal: np.ndarray,
-            vertical: np.ndarray, *, check_spacing: bool = False) -> PageGeometry:
+            vertical: np.ndarray, *, recovery: bool = False) -> PageGeometry:
     height, width = dark.shape
 
     line_ys = _run_centers(_line_mask(horizontal, ROW_LINE_FRACTION, horizontal=True))
+    if recovery and len(line_ys) > 10:
+        # Smoothing can join adjacent pedal brackets into an isolated rule.
+        # Discard only rows with no neighbour within two typical spaces.
+        gaps = np.diff(line_ys)
+        isolated = gaps > 2 * np.median(gaps)
+        line_ys = [y for i, y in enumerate(line_ys)
+                   if (i and not isolated[i - 1]) or (i < len(gaps) and not isolated[i])]
     staves = _group_staves(line_ys)
     if len(staves) % 2 != 0:
         raise GeometryConfidenceError(f"{len(staves)} staves do not pair into grand staves")
 
-    if check_spacing:
+    if recovery:
         for staff in staves:
             gaps = np.diff(staff.line_ys)
             if np.max(np.abs(gaps - np.median(gaps))) > 0.25 * np.median(gaps):
@@ -193,6 +203,12 @@ def _detect(page: str, dark: np.ndarray, horizontal: np.ndarray,
         barline_xs = _run_centers(_line_mask(
             vertical[top : bottom + 1, :], BARLINE_FRACTION, horizontal=False
         ))
+        # Smoothing can straighten the brace just outside the opening bar.
+        # A gap barely wider than one notehead cannot contain a first measure.
+        if recovery and len(barline_xs) >= 2:
+            space = (treble.bottom - treble.top) / 4
+            if barline_xs[1] - barline_xs[0] <= 1.25 * space:
+                barline_xs.pop(0)
         if len(barline_xs) < 2:
             raise GeometryConfidenceError("no barlines found in system")
         n_measures = len(barline_xs) - 1

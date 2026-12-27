@@ -159,3 +159,19 @@ def test_faint_lines_still_require_regular_spacing_and_barlines(tmp_path, irregu
     image.save(path)
     with pytest.raises(GeometryConfidenceError, match="irregular spacing" if irregular else "barlines"):
         detect_page_geometry(path, "ruled")
+
+
+def test_recovery_ignores_extra_stroke_before_first_bar(tmp_path):
+    from PIL import ImageDraw
+
+    image = Image.new("L", (960, 320), 255)
+    draw = ImageDraw.Draw(image)
+    for top in (60, 204):
+        for y in range(top, top + 49, 12):
+            draw.line((40, y, 920, y), fill=210)
+    draw.line((60, 150, 890, 150), fill=210)
+    for x in (28, 40, 480, 920):
+        draw.line((x, 60, x, 252), fill=0, width=3)
+    path = tmp_path / "brace.png"
+    image.save(path)
+    assert detect_page_geometry(path, "p").systems[0].barline_xs == [40, 480, 920]
