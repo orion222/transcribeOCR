@@ -18,7 +18,7 @@ def page(tmp_path, synthetic_page_with_ledger_notes):
 
 
 def test_lines_stems_and_ledger_notes(page):
-    assert probe(page).heads == []
+    assert len(probe(page).heads) == 4
     source = page / "source.png"
     image = cv2.imread(str(source), cv2.IMREAD_GRAYSCALE)
     for x, y in [(200, 248), (500, 338), (900, 500)]:
@@ -26,9 +26,13 @@ def test_lines_stems_and_ledger_notes(page):
         cv2.line(image, (x + 7, y), (x + 7, y - 35), 0, 2)
     cv2.imwrite(str(source), image)
     heads = probe(page, "treble", "bass").heads
-    assert [(h.measure, h.staff, h.position, h.pitch) for h in heads] == [
-        (1, "upper", 0, "E4"), (2, "lower", 5, "E3"), (8, "upper", 8, "F5"),
-    ]
+    assert sorted((h.measure, h.staff, h.position, h.pitch) for h in heads) == sorted([
+        (1, "upper", 0, "E4"),
+        (2, "upper", 14, "E6"), (2, "lower", -6, "A1"),
+        (2, "lower", 5, "E3"),
+        (6, "upper", 14, "E6"), (6, "lower", -6, "A1"),
+        (8, "upper", 8, "F5"),
+    ])
 
 
 def test_mask_cli(page, monkeypatch, capsys):
@@ -58,3 +62,54 @@ def test_reject_incompatible_masks(page, shape, dtype):
     cv2.imwrite(str(path), np.zeros(shape, dtype))
     with pytest.raises(ValueError, match="grayscale"):
         probe(page, mask=path)
+
+
+def test_mask_uses_source_ledger_evidence_and_rejects_gaps(page):
+    # A head in the space beyond a ledger needs the line underneath.
+    source = page / "source.png"
+    image = cv2.imread(str(source), 0)
+    mask = np.zeros_like(image)
+    for x, y in [(240, 182), (520, 182), (650, 170)]:
+        cv2.ellipse(mask, (x, y), (7, 5), 0, 0, 360, 255, -1)
+    for x, y in [(240, 188), (650, 176)]:
+        cv2.line(image, (x - 12, y), (x + 12, y), 0, 2)
+    cv2.imwrite(str(source), image)
+    cv2.imwrite(str(page / "mask.png"), mask)
+    head, = probe(page, "treble", "bass", page / "mask.png").heads
+    assert head.position == 11 and head.pitch == "B5"
+
+
+def test_between_staves_has_only_one_owner(page):
+    source = page / "source.png"
+    image = cv2.imread(str(source), 0)
+    for y in range(260, 320, 12):
+        cv2.line(image, (238, y), (262, y), 0, 2)
+    cv2.ellipse(image, (250, 272), (7, 5), 0, 0, 360, 0, -1)
+    cv2.imwrite(str(source), image)
+    head, = [h for h in probe(page, "treble", "bass").heads if h.measure == 1]
+    assert (head.staff, head.position, head.pitch) == ("upper", -4, "A3")
+
+
+def test_six_ledger_lines_and_adjacent_space_are_the_limit(page):
+    source = page / "source.png"
+    image = cv2.imread(str(source), 0)
+    mask = np.zeros_like(image)
+    for x, y in [(200, 122), (300, 116)]:
+        for line in range(188, 115, -12):
+            cv2.line(image, (x - 12, line), (x + 12, line), 0, 2)
+        cv2.ellipse(mask, (x, y), (7, 5), 0, 0, 360, 255, -1)
+    cv2.imwrite(str(source), image)
+    cv2.imwrite(str(page / "mask.png"), mask)
+    head, = probe(page, "treble", "bass", page / "mask.png").heads
+    assert (head.position, head.pitch) == (21, "E7")
+
+
+def test_in_staff_threshold_ignores_ledger_margins(tmp_path):
+    from scoreocr.recognition_benchmark import degrade, fixture
+
+    image, truth = fixture(42)
+    source = tmp_path / "source.png"
+    cv2.imwrite(str(source), degrade(image, "severe", 42))
+    geo = detect_page_geometry(source, "p01")
+    (tmp_path / "geometry.json").write_text(geo.model_dump_json())
+    assert len(probe(tmp_path).heads) == len(truth)
