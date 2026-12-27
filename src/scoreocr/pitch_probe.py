@@ -83,6 +83,28 @@ def _ledger_supported(source, cx, staff: StaffBox, spacing, position):
     return True
 
 
+def _staff_candidates(image, staff, spacing, lo, hi, use_mask):
+    # Preserve the old staff crop for Otsu: extra white margins can change
+    # the threshold enough to lose blurred heads inside the staff.
+    pad = round(2 * spacing)
+    reach = (MAX_LEDGER_LINES + 1.5) * spacing
+    windows = [
+        (max(0, staff.top - pad), staff.bottom + pad, False),
+        (max(0, round(max(lo - spacing, staff.top - reach))),
+         round(min(hi + spacing, staff.bottom + reach)), True),
+    ]
+    for top, bottom, extended in windows:
+        for (x, y), (x0, y0, x1, y1), fill in _components(image[top:bottom], spacing, use_mask):
+            y += top
+            if not lo <= y < hi:
+                continue
+            steps = 2 * (staff.bottom - y) / spacing
+            position = round(steps)
+            if abs(steps - position) > 0.35 or extended == (-1 <= position <= 9):
+                continue
+            yield x, y, (x0, top + y0, x1, top + y1), fill, position
+
+
 def probe(directory: Path, upper=None, lower=None, mask: Path | None = None) -> Report:
     geo = PageGeometry.model_validate_json((directory / "geometry.json").read_text())
     image = cv2.imread(str(directory / "source.png"), cv2.IMREAD_GRAYSCALE)
@@ -107,28 +129,16 @@ def probe(directory: Path, upper=None, lower=None, mask: Path | None = None) -> 
             if spacing <= 0 or len(staff.line_ys) != 5:
                 raise ValueError("expected five descending staff lines")
             lo, hi = next(ownership)
-            # Keep a full head of padding beyond each boundary for morphology.
-            # Assign by center afterwards to avoid duplicates between staves.
-            reach = (MAX_LEDGER_LINES + 1.5) * spacing
-            top = max(0, round(max(lo - spacing, staff.top - reach)))
-            bottom = round(min(hi + spacing, staff.bottom + reach))
-            region = image[top:bottom]
-            for (cx, cy), (x0, y0, x1, y1), fill in _components(region, spacing, mask is not None):
+            candidates = _staff_candidates(image, staff, spacing, lo, hi, mask is not None)
+            for cx, cy, box, fill, position in candidates:
                 index = bisect_right(system.barline_xs, cx) - 1
                 if not 0 <= index < len(system.measure_numbers):
-                    continue
-                cy += top
-                if not lo <= cy < hi:
-                    continue
-                steps = 2 * (staff.bottom - cy) / spacing
-                position = round(steps)
-                if abs(steps - position) > 0.35:
                     continue
                 if not _ledger_supported(source, cx, staff, spacing, position):
                     continue
                 heads.append(Head(
                     measure=system.measure_numbers[index], staff=name, center=(cx, cy),
-                    box=(x0, top + y0, x1, top + y1), position=position,
+                    box=box, position=position,
                     pitch=diatonic(position, clefs[name]), confidence=fill,
                 ))
     heads.sort(key=lambda head: (head.measure, head.center))

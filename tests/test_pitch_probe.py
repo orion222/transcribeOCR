@@ -102,3 +102,14 @@ def test_six_ledger_lines_and_adjacent_space_are_the_limit(page):
     cv2.imwrite(str(page / "mask.png"), mask)
     head, = probe(page, "treble", "bass", page / "mask.png").heads
     assert (head.position, head.pitch) == (21, "E7")
+
+
+def test_in_staff_threshold_ignores_ledger_margins(tmp_path):
+    from scoreocr.recognition_benchmark import degrade, fixture
+
+    image, truth = fixture(42)
+    source = tmp_path / "source.png"
+    cv2.imwrite(str(source), degrade(image, "severe", 42))
+    geo = detect_page_geometry(source, "p01")
+    (tmp_path / "geometry.json").write_text(geo.model_dump_json())
+    assert len(probe(tmp_path).heads) == len(truth)
