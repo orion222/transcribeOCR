@@ -398,6 +398,49 @@ finished cards show preview + play + download while a later photo is
 still processing → after completion, "Merge all" shows the combined
 score with playback and download.
 
+## Offline recognition benchmark
+
+Requires the local notehead network (#15) and pitch probe (#16) in the same
+checkout. Before both land, use a disposable checkout and bring in their two
+modules with `git show 76672c6:src/scoreocr/notehead_network.py > src/scoreocr/notehead_network.py`
+and `git show 0993989:src/scoreocr/pitch_probe.py > src/scoreocr/pitch_probe.py`
+only if those files are absent and the commits are available locally.
+
+```sh
+python -m scoreocr.recognition_benchmark --pages 10 --seed 42 --output results.json
+```
+
+Each generated grand staff has known filled notehead centers and diatonic
+labels. Every method sees identical clean, mildly, moderately and severely
+degraded versions. The latter combine blur, Gaussian noise and JPEG compression.
+Geometry is detected afresh on each scan. Repeat with `--clean-geometry`
+and a new output filename to isolate head detection using the undegraded
+synthetic page for staff and bar locations. This diagnostic excludes clean
+geometry detection time and cannot be used with a manifest. OpenCV uses the source directly.
+Neural uses centroids of all 8-connected regions above 127 in the network mask.
+Combined feeds that mask through the pitch probe's staff and shape filters.
+Only OpenCV and combined assign pitches (fixed treble above bass).
+
+For real data pass `--manifest scans.json` instead of `--pages`. Supply a JSON
+list like the following, with one entry per scan, paths relative to the manifest,
+staff spacing in pixels and **every** target center labeled in source coordinates.
+Use unique page IDs, arbitrary quality labels and scans with the same clef assumptions.
+Manifest scans are evaluated as supplied without additional degradation.
+
+```json
+[{"id":"scan-1","image":"scan.png","quality":"phone","spacing":12,
+  "heads":[[220,224,"B4"],[620,344,"D3"]]}]
+```
+
+The table and JSON summary pool counts by quality and method. Match nearest
+pairs greedily within 0.4 staff spaces, using each center once. F1 measures
+localization. Pitch recall counts correct letters and octaves over all targets,
+including missed heads. Geometry failures count as misses for dependent methods.
+Mean latency includes shared geometry or mask generation where needed and probe
+file reads. Training is timed separately. JSON includes per-page counts.
+Synthetic results measure robustness on simple shapes only. Use manually
+annotated held-out scans before deciding on production routing.
+
 ## Tests
 
 ```bash
