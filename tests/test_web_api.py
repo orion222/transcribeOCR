@@ -51,6 +51,9 @@ def test_create_upload_start_snapshot(tmp_path):
     assert client.post(f"/api/batches/{bid}/start").status_code == 200
     final = _wait_complete(client, bid)
     assert [p["status"] for p in final["photos"]] == ["done", "done"]
+    base = f"/api/batches/{bid}/photos/{final['photos'][0]['photo_id']}/measures"
+    assert client.get(f"{base}/1/crop").headers["content-type"] == "image/png"
+    assert client.get(f"{base}/99999/crop").status_code == 404
 
 
 def test_events_stream_reports_completion(tmp_path):

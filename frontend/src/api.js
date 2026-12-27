@@ -54,3 +54,4 @@ export const photoPreviewUrl = (b, p) => `/api/batches/${b}/photos/${p}/preview`
 export const mergedMusicxmlUrl = (b) => `/api/batches/${b}/merged/musicxml`;
 export const mergedMidiUrl = (b) => `/api/batches/${b}/merged/midi`;
 export const mergedPreviewUrl = (b) => `/api/batches/${b}/merged/preview`;
+export const measureCropUrl = (b, p, n) => `/api/batches/${b}/photos/${p}/measures/${n}/crop`;

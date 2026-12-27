@@ -186,6 +186,19 @@ def create_app(jobs_root: Path, build_interpreter=_default_build_interpreter,
         return FileResponse(path, media_type="application/vnd.recordare.musicxml+xml",
                             filename=f"{ref.source_name}.musicxml")
 
+    @app.get("/api/batches/{bid}/photos/{pid}/measures/{number}/crop")
+    def measure_crop(bid: str, pid: str, number: int):
+        _, ref = _photo_ref(bid, pid)
+        ws = store.workspace(bid, ref.job_id)
+        try:
+            page = ws.page_for_measure(number)
+        except (KeyError, FileNotFoundError):
+            raise HTTPException(404, "Unknown measure") from None
+        path = ws.crops_dir(page) / "measures" / f"m{number:03d}.png"
+        if not path.is_file():
+            raise HTTPException(404, "Measure image unavailable")
+        return FileResponse(path, media_type="image/png")
+
     @app.get("/api/batches/{bid}/photos/{pid}/preview")
     def photo_preview(bid: str, pid: str):
         _, ref = _photo_ref(bid, pid)

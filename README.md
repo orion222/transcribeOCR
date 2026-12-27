@@ -373,3 +373,11 @@ Anthropic client, and the OpenRouter adapter with an `httpx.MockTransport`,
 so no test makes a network call or needs an API key. On
 stock macOS, the cairosvg-dependent self-check tests need
 `DYLD_LIBRARY_PATH=/opt/homebrew/lib` (see Configuration).
+
+### Review score (browser prototype)
+
+On a completed photo, choose **Review score** to compare original measure crops
+with the notes in the generated MusicXML. Select a note or chord member and edit
+its written pitch. Tied notes are read-only. Undo and redo work across measures.
+Download the corrected copy before leaving the page. Draft edits live only in
+the browser and do not update the job, preview, MIDI or merged downloads.

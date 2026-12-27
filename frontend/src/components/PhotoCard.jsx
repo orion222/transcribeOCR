@@ -1,3 +1,4 @@
+import ScoreReview from "./ScoreReview.jsx";
 import { useEffect, useState } from "react";
 import {
   Anchor, Box, Button, Card, Group, Progress, Stack, Text,
@@ -51,6 +52,7 @@ export default function PhotoCard({ batchId, photo, onRetry, canRetry = true }) 
             <Box style={{ overflowX: "auto", maxWidth: "100%" }}
                  dangerouslySetInnerHTML={{ __html: svgs.join("") }} />
             <AudioPlayer src={photoMidiUrl(batchId, photo.photo_id)} />
+            <ScoreReview batchId={batchId} photoId={photo.photo_id} />
             <Anchor href={photoMusicxmlUrl(batchId, photo.photo_id)} download>
               Download MusicXML
             </Anchor>
