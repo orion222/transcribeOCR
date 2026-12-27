@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Score review · Local recognition</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#183732;background:#e3e9e6;font:15px system-ui}
+header{position:sticky;top:0;background:#fff;padding:14px 3%;box-shadow:0 2px 8px #143e3022;z-index:1}
+nav{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+strong{font: bold 23px Georgia;margin-right:12px}
+button,select{font:inherit;padding:7px;border:1px solid #a8bcb8;background:white;border-radius:6px}
+button:enabled{cursor:pointer;color:white;background:#116256}p{margin:10px 0 0}
+main{overflow:auto;height:75vh;margin:12px}svg{display:block;margin:auto;background:white}
+circle{stroke:#007366;fill:#00deb333;stroke-width:2}text{fill:#005c50;font:bold 16px system-ui;stroke:white;stroke-width:4;paint-order:stroke;pointer-events:none}
+.edit{cursor:crosshair}.edit circle{cursor:pointer;stroke:#ad4605;fill:#ff940033}
+</style>
+<header><nav><strong>Score review</strong>
+<select id="page" aria-label="Page"></select>
+<select id="layer" aria-label="Layer"><option value="combined">Combined</option><option value="differences">Disagreements</option><option value="opencv">OpenCV</option><option value="mask">Neural mask</option><option value="source">Original</option><option value="draft">Review</option></select>
+<label>Zoom <input type="range" id="zoom" min="100" max="400" value="125" step="25"></label>
+<button id="undo">Undo</button><label><input type="checkbox" id="done"> Page reviewed</label>
+<button id="save">Export reviewed pages</button></nav>
+<p id="status" role="status"></p><p id="hint"></p></header>
+<main><svg xmlns="http://www.w3.org/2000/svg" id="score"></svg></main>
+<script>
+const pages = /*PAGES*/;
+const el = id => document.getElementById(id);
+const svg = el("score"), layer = el("layer"), picker = el("page");
+const drafts = pages.map(p => ({heads:[...(p.combined || [])], history:[], reviewed:false}));
+pages.forEach((p,i) => picker.add(new Option(p.id,i)));
+let dirty = false;
+function shape(tag, attrs) {
+  const node = document.createElementNS(svg.namespaceURI, tag);
+  for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+  svg.appendChild(node);
+  return node;
+}
+function render() {
+  const p = pages[picker.value], draft = drafts[picker.value];
+  const editing = layer.value === "draft" && !p.error;
+  const heads = editing ? draft.heads : (["opencv","combined","differences"].includes(layer.value) ? p[layer.value] || [] : []);
+  svg.replaceChildren();
+  svg.setAttribute("viewBox", "0 0 "+p.width+" "+p.height);
+  svg.style.width = el("zoom").value+"%";
+  svg.classList.toggle("edit",editing);
+  shape("image",{href:layer.value==="mask"?p.mask:p.image,width:p.width,height:p.height});
+  const r = p.spacing * .58;
+  heads.forEach(([x,y,label],i) => {
+    shape("circle",{cx:x,cy:y,r,"data-index":i});
+    shape("text",{x:x+r,y:y-r}).textContent = label;
+  });
+  el("status").textContent = p.error || ("OpenCV "+p.opencv.length+" · Combined "+p.combined.length+" · Differences "+p.differences.length+" · Review "+draft.heads.length+" · "+drafts.filter(d=>d.reviewed).length+" pages reviewed");
+  el("hint").textContent = layer.value === "differences" ? "O = OpenCV only · C = Combined only · Split label = pitch disagreement. Agreement does not verify a note." : editing ? "Click to add or edit a pitch. Clear a label to remove it. Check every head before marking reviewed." : "Assumes treble above bass. Labels omit accidentals. Switch to Review to correct combined suggestions.";
+  el("done").disabled = !editing;
+  el("done").checked = draft.reviewed;
+  el("undo").disabled = !editing || !draft.history.length;
+  el("save").disabled = !drafts.some(d=>d.reviewed);
+}
+picker.onchange = () => {document.querySelector("main").scrollTo(0,0);render()};
+layer.onchange = el("zoom").oninput = render;
+svg.onclick = event => {
+  if (!svg.classList.contains("edit")) return;
+  const draft = drafts[picker.value], index = event.target.dataset.index;
+  const point = new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  const old = draft.heads[index];
+  const answer = prompt("Diatonic pitch (e.g. C4). Clear to remove.",old?.[2] || "");
+  if (answer === null) return;
+  const label = answer.trim().toUpperCase();
+  if (label && !/^[A-G][0-9]$/.test(label)) return alert("Enter a letter A–G and an octave 0–9.");
+  if (!old && !label) return;
+  draft.history.push(draft.heads.slice());
+  if (!label) draft.heads.splice(Number(index),1);
+  else if (old) draft.heads[index] = [old[0],old[1],label];
+  else draft.heads.push([point.x,point.y,label]);
+  dirty = true; draft.reviewed = false; render();
+};
+el("undo").onclick = () => {
+  const d = drafts[picker.value]; d.heads = d.history.pop(); d.reviewed = false; dirty = true; render();
+};
+el("done").onchange = e => {drafts[picker.value].reviewed = e.target.checked; dirty = true; render()};
+el("save").onclick = () => {
+  const records = pages.flatMap(({id,image,spacing},i)=>drafts[i].reviewed ?
+    [{id,image,spacing,quality:"original",heads:drafts[i].heads}] : []);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(records)],{type:"application/json"}));
+  link.download = "reviewed.json"; link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  dirty = drafts.some(d=>!d.reviewed && d.history.length);
+};
+window.onbeforeunload = event => {if(dirty){event.preventDefault();event.returnValue=true}};
+render();
+</script>

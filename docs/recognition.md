@@ -1,0 +1,43 @@
+# Recognition development log
+
+Each step answers a different question. Keep detector observations separate from human labels and from saved MusicXML.
+
+## 1. Correct a transcription · [PR #14](https://github.com/orion222/transcribeOCR/pull/14)
+
+A wrong pitch can pass every rhythmic check. Review score puts the original measure crop next to selectable notes and chord members. Changing the pitch edits a browser copy of the assembled XML. Undo, redo and download let a reviewer correct an isolated mistake without running inference again.
+
+Check that export changes only the selected pitch and keeps its chord marker. Ties remain locked. Preview, MIDI, saved jobs and merges still use the original.
+
+## 2. Find candidate pixels locally · [PR #15](https://github.com/orion222/transcribeOCR/pull/15)
+
+Blur can hide thin strokes. A small network learns from generated ellipse patches with distractor lines, then emits a same-size grayscale mask. The mask preserves coordinates for comparison with the source. Training runs locally on each invocation.
+
+Check mask dimensions and foreground response. The training shapes target filled heads at roughly 10–12 pixel staff spacing. Mask intensity is an experimental score. It does not identify a pitch or establish accuracy on larger scans.
+
+## 3. Map heads to the staff · [PR #16](https://github.com/orion222/transcribeOCR/pull/16)
+
+An independent check needs a position for each suggestion. The probe filters connected components by shape and staff spacing, associates them with measures and maps vertical offsets to diatonic steps. It accepts source ink or the neural mask.
+
+Check both inputs on the same fixture. A supplied clef enables letters and octaves. Accidentals, clef changes, distant ledger lines and rhythm require separate interpretation.
+
+## 4. Compare methods fairly · [PR #17](https://github.com/orion222/transcribeOCR/pull/17)
+
+A successful run can still miss most notes. Run all methods against the same source and labels, pair centers once within 0.4 staff spaces, and pool hits, extras and misses. A rejected page contributes misses. Compare detection F1 across all methods and pitch recall only where pitches exist.
+
+Repeat with clean geometry to isolate upstream failure. The original synthetic baseline lost every moderate and severe page to geometry. Supplying clean staff positions restored the pitch probes. That finding motivated the next change.
+
+## 5. Recover rejected geometry · [PR #18](https://github.com/orion222/transcribeOCR/pull/18)
+
+Global thresholding can erase narrow staff lines. Only after rejection, smooth along strokes and compare with nearby paper. Require regular five-line groups and barlines. Reject isolated rules and suppress tiny gaps at the opening brace.
+
+On 50 synthetic pages per quality at seed 900, geometry failures dropped from 50 to zero for both moderate and severe inputs. Clean and mild detection F1 stayed unchanged. These checks cover blur, noise and compression. A plausible but wrong first pass can still slip through.
+
+## 6. Inspect real pages · [PR #19](https://github.com/orion222/transcribeOCR/pull/19)
+
+Synthetic ellipses cannot tell us which marks on a real score become false positives. The [local audit workflow](../README.md#review-real-scans) preserves source images, masks, geometry and observations in a fresh report directory. It never sends a page to a provider. A failed page remains visible with a reason.
+
+Compare the original with each detector. Disagreements show unmatched centers and pitch conflicts using the benchmark distance threshold. Inspect the full page as well. Both methods can make the same mistake. Review mode starts with combined suggestions to reduce typing. Remove extra marks, add missing heads and replace incorrect labels. To move a center, remove it and add it at the correct location.
+
+Only mark a page reviewed after checking all filled heads against the source. Export the reviewed subset, keep the JSON beside the report and run the manifest benchmark. Independently label a held-out set before using these numbers for deployment decisions. Reviewing prefilled suggestions can bias the result toward the combined method.
+
+Keep reports and manifests private. Commit only code, synthetic fixtures and reproducible evaluation instructions. Document future changes here with the failure observed, the intervention, the comparison and remaining limits.

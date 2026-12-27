@@ -63,7 +63,8 @@ def degrade(image, level, seed):
     return cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
 
 
-def counts(truth, found, radius):
+def match_centers(truth, found, radius):
+    """Yield nearest available pairs, independent of pitch labels."""
     pairs = []
     for i, (x, y, _) in enumerate(truth):
         for j, (cx, cy, _) in enumerate(found):
@@ -71,17 +72,21 @@ def counts(truth, found, radius):
             if distance <= radius:
                 pairs.append((distance, i, j))
     matched, used = set(), set()
-    correct = 0
     for _, i, j in sorted(pairs):
         if i in matched or j in used:
             continue
         matched.add(i)
         used.add(j)
-        correct += int(truth[i][2] == found[j][2])
+        yield i, j
+
+
+def counts(truth, found, radius):
+    matches = list(match_centers(truth, found, radius))
+    correct = sum(truth[i][2] == found[j][2] for i, j in matches)
     return {
-        "tp": len(used),
-        "fp": len(found) - len(used),
-        "fn": len(truth) - len(used),
+        "tp": len(matches),
+        "fp": len(found) - len(matches),
+        "fn": len(truth) - len(matches),
         "correct": correct,
     }
 

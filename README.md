@@ -404,11 +404,31 @@ score with playback and download.
 
 ## Offline recognition benchmark
 
-Requires the local notehead network (#15) and pitch probe (#16) in the same
-checkout. Before both land, use a disposable checkout and bring in their two
-modules with `git show 76672c6:src/scoreocr/notehead_network.py > src/scoreocr/notehead_network.py`
-and `git show 0993989:src/scoreocr/pitch_probe.py > src/scoreocr/pitch_probe.py`
-only if those files are absent and the commits are available locally.
+See [Recognition development log](docs/recognition.md) for the problem,
+approach and checks for each PR. All three detectors are available locally.
+
+### Review real scans
+
+```sh
+python -m scoreocr.score_audit path/to/*.pdf --output data/review
+```
+
+Open `data/review/index.html` locally. Compare the source, neural probability
+mask and both pitch probes. In Review mode, start from the combined suggestions,
+click empty space to add a center, click a marker to relabel it or clear its
+label to remove it. Inspect *every* target before marking a page reviewed.
+Save the downloaded `reviewed.json` next to index.html, then run
+
+```sh
+python -m scoreocr.recognition_benchmark --manifest data/review/reviewed.json --output data/real.json
+```
+
+The report contains private copies of the input pages. Keep the folder local.
+Only reviewed pages are exported. Review assumes treble above bass with fixed
+clefs and diatonic labels. Skip incompatible pages. Unreviewed observations are
+diagnostics only. Browser edits are temporary until exported.
+
+### Compare synthetic pages
 
 ```sh
 python -m scoreocr.recognition_benchmark --pages 10 --seed 42 --output results.json
