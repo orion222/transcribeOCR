@@ -126,7 +126,7 @@ def evaluate(image, truth, spacing, directory, predict, probe, reference=None):
                 if combined and not cv2.imwrite(str(mask_path), mask):
                     raise OSError(mask_path)
                 report = probe(
-                    directory, "treble", "bass", mask_path if combined else None
+                    directory, "auto", "auto", mask_path if combined else None
                 )
                 found = [(*head.center, head.pitch) for head in report.heads]
             elapsed = geometry_time + perf_counter() - start

@@ -54,7 +54,7 @@ def observe(ws, key, image, model):
     ws.geometry_path(key).write_text(geometry.model_dump_json())
     page["spacing"] = median(s.staff_spacing for s in geometry.systems)
     for name, path in [("opencv", None), ("combined", mask)]:
-        report = probe(source.parent, "treble", "bass", path)
+        report = probe(source.parent, "auto", "auto", path)
         page[name] = [[*head.center, head.pitch] for head in report.heads]
     page["differences"] = differences(page["opencv"], page["combined"], page["spacing"])
     return page

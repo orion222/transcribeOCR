@@ -2,6 +2,7 @@
 
 import argparse
 from bisect import bisect_right
+from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path
 
@@ -24,11 +25,59 @@ class Head(BaseModel):
     confidence: float
 
 
+class ClefEvent(BaseModel):
+    system: int
+    staff: str
+    x: int
+    clef: str
+    correlation: float
+
+
+@lru_cache(maxsize=2)
+def _template(clef):
+    path = Path(__file__).with_name(f"{clef}.png")
+    glyph = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    if glyph is None:
+        raise ValueError(f"missing clef template {path}")
+    return glyph
+
+
+def _clef_events(source, lines, spacing, system, name):
+    candidates = []
+    # The G curl and F dots anchor the glyphs to different staff lines.
+    # The more compact bass shape is easier to confuse with other ink.
+    for clef, line, anchor, threshold in (
+        ("treble", 3, .63, .49), ("bass", 1, .29, .56)
+    ):
+        for scale in (1, .95, .8, .75):
+            ratio = spacing * scale / 30
+            glyph = cv2.resize(_template(clef), None, fx=ratio, fy=ratio,
+                               interpolation=cv2.INTER_AREA)
+            h, w = glyph.shape
+            y = round(lines[line] - anchor * h)
+            pad = round(.35 * spacing)
+            strip = source[max(0, y - pad):y + h + pad]
+            if strip.shape[0] < h or strip.shape[1] < w:
+                continue
+            scores = cv2.matchTemplate(255 - strip, glyph, cv2.TM_CCOEFF_NORMED).max(axis=0)
+            for x in np.flatnonzero(scores >= threshold):
+                candidates.append((float(scores[x]), int(x + w // 2), clef))
+
+    # Collapse neighboring offsets and scales before applying changes in reading order.
+    events = []
+    for score, x, clef in sorted(candidates, reverse=True):
+        if all(abs(x - event.x) > spacing for event in events):
+            events.append(ClefEvent(system=system, staff=name, x=x, clef=clef,
+                                    correlation=score))
+    return sorted(events, key=lambda event: event.x)
+
+
 class Report(BaseModel):
     page: str
     detector: str
     clefs: dict[str, str | None]
     heads: list[Head]
+    clef_events: list[ClefEvent] = []
 
 
 def diatonic(position: int, clef: str | None) -> str | None:
@@ -161,11 +210,23 @@ def probe(directory: Path, upper=None, lower=None, mask: Path | None = None) -> 
     staves = [staff for system in geo.systems for staff in system.staves]
     boundaries = [0] + [(a.bottom + b.top) / 2 for a, b in pairwise(staves)] + [geo.height]
     ownership = pairwise(boundaries)
-    for system in geo.systems:
+    active = {"upper": "treble", "lower": "bass"}
+    events = []
+    for number, system in enumerate(geo.systems, 1):
         for name, staff in zip(clefs, system.staves, strict=True):
             spacing = (staff.bottom - staff.top) / 4
             if spacing <= 0 or len(staff.line_ys) != 5:
                 raise ValueError("expected five descending staff lines")
+            changes = []
+            initial = clefs[name]
+            if initial == "auto":
+                initial = active[name]
+                changes = _clef_events(source, staff.line_ys, spacing, number, name)
+                if changes:
+                    active[name] = changes[-1].clef
+                    events.extend(changes)
+            offsets = [event.x for event in changes]
+            labels = [initial] + [event.clef for event in changes]
             lo, hi = next(ownership)
             candidates = _staff_candidates(image, staff, spacing, lo, hi, mask is not None)
             for cx, cy, box, fill, position in candidates:
@@ -177,17 +238,18 @@ def probe(directory: Path, upper=None, lower=None, mask: Path | None = None) -> 
                 heads.append(Head(
                     measure=system.measure_numbers[index], staff=name, center=(cx, cy),
                     box=box, position=position,
-                    pitch=diatonic(position, clefs[name]), confidence=fill,
+                    pitch=diatonic(position, labels[bisect_right(offsets, cx)]), confidence=fill,
                 ))
     heads.sort(key=lambda head: (head.measure, head.center))
-    return Report(page=geo.page, detector="mask" if mask else "opencv", clefs=clefs, heads=heads)
+    return Report(page=geo.page, detector="mask" if mask else "opencv", clefs=clefs,
+                  heads=heads, clef_events=events)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--upper", choices=("treble", "bass"))
-    parser.add_argument("--lower", choices=("treble", "bass"))
+    parser.add_argument("--upper", choices=("treble", "bass", "auto"))
+    parser.add_argument("--lower", choices=("treble", "bass", "auto"))
     parser.add_argument("--mask", type=Path)
     args = parser.parse_args()
     try:

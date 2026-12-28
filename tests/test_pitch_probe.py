@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -113,3 +114,43 @@ def test_in_staff_threshold_ignores_ledger_margins(tmp_path):
     geo = detect_page_geometry(source, "p01")
     (tmp_path / "geometry.json").write_text(geo.model_dump_json())
     assert len(probe(tmp_path).heads) == len(truth)
+
+
+def test_auto_clef_change_and_carry(page):
+    from scoreocr import pitch_probe
+
+    source = page / "source.png"
+    image = cv2.imread(str(source), 0)
+    glyph = cv2.imread(str(Path(pitch_probe.__file__).with_name("treble.png")), 0)
+    small = cv2.resize(glyph, (24, 63), interpolation=cv2.INTER_AREA)
+    # Lower staff G line at 356, with the anchor 63% down the sign.
+    region = image[316:379, 388:412]
+    np.minimum(region, 255 - small, out=region)
+    cv2.imwrite(str(source), image)
+    mask = np.zeros_like(image)
+    for center in [(250, 368), (600, 368), (600, 668), (600, 248)]:
+        cv2.ellipse(mask, center, (7, 5), -15, 0, 360, 255, -1)
+    path = page / "mask.png"
+    cv2.imwrite(str(path), mask)
+    report = probe(page, "auto", "auto", path)
+    assert [e.clef for e in report.clef_events] == ["treble"]
+    assert [h.pitch for h in report.heads] == ["G2", "E4", "E4", "E4"]
+    assert [h.pitch for h in probe(page, None, "bass", path).heads] == [
+        "G2", None, "G2", "G2"
+    ]
+
+
+def test_full_size_bass_on_upper_staff(page):
+    from scoreocr import pitch_probe
+
+    source = page / "source.png"
+    image = cv2.imread(str(source), 0)
+    glyph = cv2.imread(str(Path(pitch_probe.__file__).with_name("bass.png")), 0)
+    region = image[199:243, 120:154]
+    np.minimum(region, 255 - cv2.resize(glyph, (34, 44)), out=region)
+    cv2.imwrite(str(source), image)
+    report = probe(page, "auto", "auto")
+    assert [(e.system, e.staff, e.clef) for e in report.clef_events] == [
+        (1, "upper", "bass")
+    ]
+    assert [h.pitch for h in report.heads if h.position == 14] == ["G4", "G4"]
