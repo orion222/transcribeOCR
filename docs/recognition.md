@@ -68,7 +68,7 @@ previously visible heads in blurred fixtures. Two passes keep the old threshold
 in its original range. The seed 42 synthetic benchmark then reproduced the
 baseline OpenCV F1 at all four degradation levels.
 
-## 8. Separate touching chord heads
+## 8. Separate touching chord heads · [PR #21](https://github.com/orion222/transcribeOCR/pull/21)
 
 A stack of touching notes can survive staff-line cleanup as one connected
 shape. The single-head size filter then rejects the whole stack. The local
