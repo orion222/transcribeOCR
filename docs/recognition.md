@@ -67,3 +67,29 @@ The first wider window changed Otsu’s threshold for the whole staff and lost
 previously visible heads in blurred fixtures. Two passes keep the old threshold
 in its original range. The seed 42 synthetic benchmark then reproduced the
 baseline OpenCV F1 at all four degradation levels.
+
+## 8. Separate touching chord heads
+
+A stack of touching notes can survive staff-line cleanup as one connected
+shape. The single-head size filter then rejects the whole stack. The local
+probe now keeps the single-head path and examines oversized components
+separately, whether the ink came from the scan or a neural mask.
+
+1. Measure the distance from each ink pixel to the nearest paper pixel.
+   Smooth the distance map at one tenth of a staff space to suppress duplicate
+   peaks from a single tilted head.
+2. Find two to six distinct thick centers. Assign pixels to the nearest
+   center so vertically stacked thirds and staggered seconds can both split.
+3. Require every region to have plausible head dimensions and ink coverage.
+   Check each surviving center against its staff, measure and ledger lines.
+   No reference labels enter detection.
+
+Run `python -m pytest tests/test_chord_separation.py` for multiple spacings,
+two- and four-head stacks, staggered seconds, isolated notes, solid blocks
+and staff-to-ledger transitions. For a paired benchmark use the same manifest
+on both revisions. Match source coordinates one-to-one and check lost targets,
+extra detections and pitch recall alongside F1. Test fresh engravings before
+generalizing beyond the development set.
+
+The output is a set of individual noteheads. Inferring shared onset, voice
+and duration still belongs to interpretation. The probe does not edit MusicXML.

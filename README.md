@@ -326,8 +326,11 @@ original scan, even when the head comes from a mask. Midpoints between
 neighboring staves divide the search regions. Cross-staff writing can be
 ambiguous and faint or broken ledger lines can be missed.
 
-The probe can miss hollow or merged
-heads and mistake other symbols for notes. It cannot infer clef changes,
+For oversized connected shapes, the probe looks for distinct thick centers
+and partitions the ink around them. Each proposed head must fit the staff
+scale and pass the usual position and ledger checks. This separates touching
+filled heads in both the image and mask paths. It does not infer whether
+they sound together. The probe can still miss hollow or merged heads and mistake other symbols for notes. It cannot infer clef changes,
 accidentals, key, or rhythm and never updates the transcription.
 
 ## Web app
