@@ -309,7 +309,7 @@ For a job at `data/jobs/<job-id>/`:
 After geometry completes, run this offline probe on one page directory.
 
 ```bash
-python -m scoreocr.pitch_probe data/jobs/<job-id>/pages/p01 --upper treble --lower bass > heads.json
+python -m scoreocr.pitch_probe data/jobs/<job-id>/pages/p01 --upper auto --lower auto > heads.json
 ```
 
 The probe reads source.png and geometry.json without changing the job. By
@@ -318,7 +318,13 @@ to use a source-aligned, same-size grayscale uint8 probability PNG instead
 (255 means head, threshold 128). JSON centers and half-open boxes use source
 pixels from the top left. Position counts half-spaces up from the bottom
 line. Confidence measures bounding-box occupancy, an uncalibrated shape
-heuristic. Each optional clef flag assumes one clef across the whole page.
+heuristic. Use auto per staff to match treble and bass signs on the original
+scan, including smaller changes. The templates are Bravura glyphs E050 and
+E062 rendered from Verovio at 30 pixels per space. Matches apply from their
+center onward, carrying across systems within a page. The initial defaults
+are treble above bass. Check clef_events for location and correlation.
+Faint or unfamiliar signs can be missed and false matches can shift a
+whole passage. Specify treble or bass to lock a staff for the page.
 Omit it to leave that staff's pitch null. Labels give diatonic letters and
 octaves only. The probe searches through six ledger lines and the adjacent
 outer space. For extended pitches it checks each intervening line on the
@@ -330,7 +336,7 @@ For oversized connected shapes, the probe looks for distinct thick centers
 and partitions the ink around them. Each proposed head must fit the staff
 scale and pass the usual position and ledger checks. This separates touching
 filled heads in both the image and mask paths. It does not infer whether
-they sound together. The probe can still miss hollow or merged heads and mistake other symbols for notes. It cannot infer clef changes,
+they sound together. The probe can still miss hollow or merged heads and mistake other symbols for notes. It cannot infer
 accidentals, key, or rhythm and never updates the transcription.
 
 ## Web app
@@ -433,7 +439,7 @@ python -m scoreocr.recognition_benchmark --manifest data/review/reviewed.json --
 ```
 
 The report contains private copies of the input pages. Keep the folder local.
-Only reviewed pages are exported. Review assumes treble above bass with fixed
+Only reviewed pages are exported. Review uses automatic treble and bass
 clefs and diatonic labels. Skip incompatible pages. Unreviewed observations are
 diagnostics only. Browser edits are temporary until exported.
 
@@ -452,12 +458,12 @@ synthetic page for staff and bar locations. This diagnostic excludes clean
 geometry detection time and cannot be used with a manifest. OpenCV uses the source directly.
 Neural uses centroids of all 8-connected regions above 127 in the network mask.
 Combined feeds that mask through the pitch probe's staff and shape filters.
-Only OpenCV and combined assign pitches (fixed treble above bass).
+Only OpenCV and combined assign pitches (automatic treble and bass).
 
 For real data pass `--manifest scans.json` instead of `--pages`. Supply a JSON
 list like the following, with one entry per scan, paths relative to the manifest,
 staff spacing in pixels and **every** target center labeled in source coordinates.
-Use unique page IDs, arbitrary quality labels and scans with the same clef assumptions.
+Use unique page IDs, arbitrary quality labels and scans with the supported clefs.
 Manifest scans are evaluated as supplied without additional degradation.
 
 ```json

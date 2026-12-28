@@ -49,7 +49,7 @@ function render() {
     shape("text",{x:x+r,y:y-r}).textContent = label;
   });
   el("status").textContent = p.error || ("OpenCV "+p.opencv.length+" · Combined "+p.combined.length+" · Differences "+p.differences.length+" · Review "+draft.heads.length+" · "+drafts.filter(d=>d.reviewed).length+" pages reviewed");
-  el("hint").textContent = layer.value === "differences" ? "O = OpenCV only · C = Combined only · Split label = pitch disagreement. Agreement does not verify a note." : editing ? "Click to add or edit a pitch. Clear a label to remove it. Check every head before marking reviewed." : "Assumes treble above bass. Labels omit accidentals. Switch to Review to correct combined suggestions.";
+  el("hint").textContent = layer.value === "differences" ? "O = OpenCV only · C = Combined only · Split label = pitch disagreement. Agreement does not verify a note." : editing ? "Click to add or edit a pitch. Clear a label to remove it. Check every head before marking reviewed." : "Check automatic treble and bass clefs. Labels omit accidentals. Switch to Review to correct combined suggestions.";
   el("done").disabled = !editing;
   el("done").checked = draft.reviewed;
   el("undo").disabled = !editing || !draft.history.length;

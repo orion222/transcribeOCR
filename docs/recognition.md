@@ -93,3 +93,18 @@ generalizing beyond the development set.
 
 The output is a set of individual noteheads. Inferring shared onset, voice
 and duration still belongs to interpretation. The probe does not edit MusicXML.
+
+## 9. Follow clef changes · [PR #22](https://github.com/orion222/transcribeOCR/pull/22)
+
+A correctly positioned head can get the wrong octave and letter when a
+hand switches registers. Run both pitch paths with automatic clefs so they
+share the same visual evidence. Match full and reduced signs against the
+source at staff scale, suppress duplicate peaks and resolve the latest
+sign to the left of each center independently on each staff.
+
+Inspect the probe's one-based system numbers and clef correlations against
+the page. An undetected return sign can propagate a mistake into the next
+system. Compare fixed and automatic labels on the same reviewed manifest,
+checking matched pitch accuracy, pitch recall and unchanged detection counts.
+Use unseen pages for independent validation. This affects diagnostic labels
+only. Accidentals and MusicXML interpretation remain separate.
