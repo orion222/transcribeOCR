@@ -40,6 +40,39 @@ def diatonic(position: int, clef: str | None) -> str | None:
     return f"{'CDEFGAB'[letter]}{octave}"
 
 
+def _split_cluster(component, left, top, spacing):
+    """Separate touching filled heads at local maxima of ink thickness."""
+    # Without a paper border the distance transform cannot see the outside
+    # of a tight crop. A flat ridge (e.g. a thick beam) is one peak.
+    padded = np.pad(component.astype(np.uint8), 1)
+    distance = cv2.distanceTransform(padded, cv2.DIST_L2, 5)[1:-1, 1:-1]
+    # Smooth pixel-scale ridges so one tilted head does not yield two peaks.
+    distance = cv2.GaussianBlur(distance, (0, 0), 0.1 * spacing)
+    radius = max(1, round(0.35 * spacing))
+    kernel = np.ones((2 * radius + 1, 2 * radius + 1), np.uint8)
+    peaks = (distance == cv2.dilate(distance, kernel)) & (distance >= 0.32 * spacing)
+    _, _, _, centers = cv2.connectedComponentsWithStats(peaks.astype(np.uint8))
+    centers = centers[1:]
+    if not 2 <= len(centers) <= 6:
+        return
+    # Staggered seconds and vertical stacks share no fixed splitting axis.
+    ys, xs = np.nonzero(component)
+    owner = np.argmin([(xs - x)**2 + (ys - y)**2 for x, y in centers], axis=0)
+    parts = []
+    for i in range(len(centers)):
+        x, y = xs[owner == i], ys[owner == i]
+        if not len(x):
+            return
+        w, h = np.ptp(x) + 1, np.ptp(y) + 1
+        fill = len(x) / (w * h)
+        if not (0.8 <= w / spacing <= 1.65 and 0.65 <= h / spacing <= 1.3
+                and 0.9 <= w / h <= 2 and 0.55 <= fill <= 0.96):
+            return
+        box = (left + x.min(), top + y.min(), left + x.max() + 1, top + y.max() + 1)
+        parts.append(((left + x.mean(), top + y.mean()), box, fill))
+    yield from parts
+
+
 def _components(region, spacing, use_mask):
     if use_mask:
         binary = cv2.threshold(region, 127, 255, cv2.THRESH_BINARY)[1]
@@ -50,9 +83,14 @@ def _components(region, spacing, use_mask):
         size = (2 * round(0.35 * spacing) + 1, 2 * round(0.25 * spacing) + 1)
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, size)
         binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
-    _, _, stats, centers = cv2.connectedComponentsWithStats(binary)
-    for (x, y, w, h, area), center in zip(stats[1:], centers[1:]):
-        if not (0.8 <= w / spacing <= 1.65 and 0.55 <= h / spacing <= 1.25):
+    _, labels, stats, centers = cv2.connectedComponentsWithStats(binary)
+    for label, ((x, y, w, h, area), center) in enumerate(zip(stats[1:], centers[1:]), 1):
+        if w < 0.8 * spacing or h < 0.55 * spacing:
+            continue
+        if w > 1.65 * spacing or h > 1.25 * spacing:
+            if (spacing <= w <= 3.4 * spacing and 1.2 * spacing <= h <= 6.5 * spacing
+                    and area >= 1.1 * spacing**2):
+                yield from _split_cluster(labels[y:y+h, x:x+w] == label, x, y, spacing)
             continue
         fill = area / (w * h)
         if fill >= 0.55 and 1 <= w / h <= 2:
